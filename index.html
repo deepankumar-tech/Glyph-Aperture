@@ -45,10 +45,45 @@
         </span>
       </div>
 
-      <!-- Phase 9 Shadow & Silhouette Controls Bar (subtle bottom bar during PLAYING) -->
-      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 9 Silhouette Controls">
-        <span class="phase-tag">PHASE 9 · SILHOUETTE</span>
-        <span class="phase-hint">[WASD/Arrows] Move · [Space] Rotate Node · [Q / E] Focus Iris · [C] Colliders</span>
+      <!-- Phase 10 Interactive Glyph Puzzle HUD (visible during PLAYING) -->
+      <aside id="glyph-puzzle-hud" class="glyph-hud hidden" aria-label="Glyph Activation Sequence">
+        <div class="glyph-hud-header">
+          <span class="glyph-hud-title">GLYPH SEQUENCE</span>
+          <span id="glyph-hud-status" class="glyph-hud-status">0/4 FOUND</span>
+        </div>
+        <div class="glyph-seq-preview" aria-label="Target Sequence">
+          <span class="seq-step" data-seq-idx="0">1.☀</span>
+          <span class="seq-arrow">→</span>
+          <span class="seq-step" data-seq-idx="1">2.△</span>
+          <span class="seq-arrow">→</span>
+          <span class="seq-step" data-seq-idx="2">3.◈</span>
+          <span class="seq-arrow">→</span>
+          <span class="seq-step" data-seq-idx="3">4.◉</span>
+        </div>
+        <div id="glyph-buttons" class="glyph-buttons">
+          <button class="glyph-slot-btn locked" type="button" data-glyph="sun" disabled title="Collect Solar Fragment (1)">
+            <span class="glyph-icon">☀</span>
+            <span class="glyph-name">SOLAR</span>
+          </button>
+          <button class="glyph-slot-btn locked" type="button" data-glyph="triad" disabled title="Collect Triad Fragment (2)">
+            <span class="glyph-icon">△</span>
+            <span class="glyph-name">TRIAD</span>
+          </button>
+          <button class="glyph-slot-btn locked" type="button" data-glyph="diamond" disabled title="Collect Prism Fragment (3)">
+            <span class="glyph-icon">◈</span>
+            <span class="glyph-name">PRISM</span>
+          </button>
+          <button class="glyph-slot-btn locked" type="button" data-glyph="eye" disabled title="Collect Horizon Fragment (4)">
+            <span class="glyph-icon">◉</span>
+            <span class="glyph-name">EYE</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Phase 10 Glyph Puzzle Controls Bar (subtle bottom bar during PLAYING) -->
+      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 10 Glyph Puzzle Controls">
+        <span class="phase-tag">PHASE 10 · GLYPH PUZZLE</span>
+        <span class="phase-hint">[WASD] Move · [Space] Rotate · [Q/E] Focus · [1-4/Click] Activate Glyphs · [C] Colliders</span>
         <div class="phase-actions">
           <button id="btn-toggle-debug" class="mini-btn" type="button" aria-pressed="false">Colliders</button>
           <button id="btn-preview-victory" class="mini-btn" type="button">Victory</button>
@@ -60,10 +95,10 @@
       <section id="overlay-menu" class="overlay active" role="dialog" aria-labelledby="menu-title">
         <div class="tablet-card">
           <div class="tablet-emblem" aria-hidden="true">◈</div>
-          <p class="tablet-kicker">PHASE IX · SHADOW & SILHOUETTE</p>
+          <p class="tablet-kicker">PHASE X · GLYPH PUZZLE SYSTEM</p>
           <h1 id="menu-title" class="tablet-title">GLYPH APERTURE CONTROL</h1>
           <p class="tablet-subtitle">
-            Align Node 1 and Node 2 and focus their iris apertures to project a razor-sharp silhouette matching the central sandstone target stencil before sunset.
+            Collect the four scattered glyph fragments, align both obelisk light nodes, and activate the ancient glyph sequence in the HUD before sunset.
           </p>
           <div class="tablet-actions">
             <button id="btn-start" class="stone-btn primary" type="button">ENTER THE COURT</button>

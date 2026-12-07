@@ -248,6 +248,10 @@
         hudSunlight: document.getElementById("hud-sunlight"),
         hudSunBar: document.getElementById("hud-sun-bar"),
         phaseControls: document.getElementById("phase-controls"),
+        glyphHud: document.getElementById("glyph-puzzle-hud"),
+        glyphHudStatus: document.getElementById("glyph-hud-status"),
+        glyphButtons: Array.from(document.querySelectorAll(".glyph-slot-btn")),
+        glyphSeqSteps: Array.from(document.querySelectorAll(".seq-step")),
         contextBanner: document.getElementById("context-banner"),
         contextBadge: document.getElementById("context-badge"),
         contextText: document.getElementById("context-text"),
@@ -302,6 +306,7 @@
       this.lightNetwork = this.createLightNetworkState();
       this.sunlight = this.createSunlightState();
       this.silhouette = this.createSilhouetteState();
+      this.glyphPuzzle = this.createGlyphPuzzleState();
 
       // Offscreen cached background & static masonry buffers
       this.bgLayers = this.buildParallaxBackgroundLayers();
@@ -515,6 +520,23 @@
         sunCore: [255, 250, 218],
         sunHalo: [255, 216, 118],
         rayColor: [255, 232, 162],
+      };
+    }
+
+    /** Creates Phase 10 collectible glyph fragments and sequence validation state. */
+    createGlyphPuzzleState() {
+      return {
+        targetSequence: ["sun", "triad", "diamond", "eye"],
+        activatedSequence: [],
+        solved: false,
+        errorFlash: 0,
+        victoryDelay: 0,
+        fragments: [
+          { id: "FRAG-SUN", type: "sun", name: "Solar", x: 640, y: 242, collected: false, phase: 0.0 },
+          { id: "FRAG-TRIAD", type: "triad", name: "Triad", x: 420, y: 344, collected: false, phase: 1.4 },
+          { id: "FRAG-DIAMOND", type: "diamond", name: "Prism", x: 860, y: 344, collected: false, phase: 2.8 },
+          { id: "FRAG-EYE", type: "eye", name: "Eye", x: 640, y: 630, collected: false, phase: 4.2 },
+        ],
       };
     }
 
@@ -1365,6 +1387,14 @@
         this.toggleColliderDebug();
       });
 
+      for (const btn of this.ui.glyphButtons) {
+        btn.addEventListener("click", () => {
+          if (this.state === GameState.PLAYING) {
+            this.activateGlyphInHud(btn.dataset.glyph);
+          }
+        });
+      }
+
       window.addEventListener("blur", () => {
         this.keysDown.clear();
       });
@@ -1415,6 +1445,14 @@
             }
           } else if (key === "f" && !event.repeat) {
             this.triggerPlayerInteraction();
+          } else if (key === "1" && !event.repeat) {
+            this.activateGlyphInHud("sun");
+          } else if (key === "2" && !event.repeat) {
+            this.activateGlyphInHud("triad");
+          } else if (key === "3" && !event.repeat) {
+            this.activateGlyphInHud("diamond");
+          } else if (key === "4" && !event.repeat) {
+            this.activateGlyphInHud("eye");
           } else if ((key === "c" || key === "f3") && !event.repeat) {
             event.preventDefault();
             this.toggleColliderDebug();
@@ -1493,9 +1531,11 @@
       this.lightNetwork = this.createLightNetworkState();
       this.sunlight = this.createSunlightState();
       this.silhouette = this.createSilhouetteState();
+      this.glyphPuzzle = this.createGlyphPuzzleState();
       this.colliders = this.buildCollisionWorld();
       this.updateSunlightHud();
       this.updateSharpnessHud();
+      this.updateGlyphPuzzleHud();
       this.setState(targetState);
     }
 
@@ -1523,8 +1563,10 @@
       this.ui.hud.classList.toggle("hidden", !showHud);
       this.ui.phaseControls.classList.toggle("hidden", nextState !== GameState.PLAYING);
       this.ui.contextBanner.classList.toggle("hidden", nextState !== GameState.PLAYING);
+      this.ui.glyphHud.classList.toggle("hidden", nextState !== GameState.PLAYING);
       if (nextState === GameState.PLAYING) {
         this.updateContextualBanner();
+        this.updateGlyphPuzzleHud();
       }
 
       this.ui.hudBadge.textContent = nextState;
@@ -1626,6 +1668,7 @@
       this.updateSilhouetteSystem(dt);
 
       if (this.state === GameState.PLAYING) {
+        this.updateGlyphPuzzle(dt);
         this.updateContextualBanner();
       }
 
@@ -1794,6 +1837,149 @@
       sil.penumbraWidth = lerp(20, 1.5, sil.sharpness);
 
       this.updateSharpnessHud();
+    }
+
+    /** Checks fragment collection, error flash decay, and full puzzle/sunlight win-loss. */
+    updateGlyphPuzzle(dt) {
+      const gp = this.glyphPuzzle;
+      const p = this.player;
+
+      if (gp.errorFlash > 0) {
+        gp.errorFlash = Math.max(0, gp.errorFlash - dt);
+        if (gp.errorFlash === 0) {
+          this.updateGlyphPuzzleHud();
+        }
+      }
+
+      for (const frag of gp.fragments) {
+        if (frag.collected) {
+          continue;
+        }
+        const dist = Math.hypot(p.x - frag.x, p.y - frag.y);
+        if (dist <= p.radius + 22) {
+          frag.collected = true;
+          this.interactPulses.push({
+            x: frag.x,
+            y: frag.y - 10,
+            radius: 10,
+            maxRadius: 56,
+            life: 0,
+            duration: 0.45,
+            color: "#68ffe3",
+          });
+          for (let i = 0; i < 10; i += 1) {
+            const a = (i / 10) * Math.PI * 2;
+            p.particles.push({
+              x: frag.x,
+              y: frag.y - 10,
+              vx: Math.cos(a) * 60,
+              vy: Math.sin(a) * 45 - 15,
+              life: 0,
+              duration: 0.42,
+              size: 2.5,
+              color: "#68ffe3",
+              isGlyph: true,
+            });
+          }
+          this.updateGlyphPuzzleHud();
+        }
+      }
+
+      // Sunset timeout triggers GAME-OVER
+      if (this.sunlight.remaining <= 0) {
+        this.setState(GameState.GAME_OVER);
+        return;
+      }
+
+      // Full ritual completion: Glyph Sequence solved + Light Network locked + Sharpness >= 80%
+      if (
+        gp.solved &&
+        this.lightNetwork.projectionActive &&
+        this.silhouette.sharpnessPercent >= 80
+      ) {
+        gp.victoryDelay += dt;
+        if (gp.victoryDelay >= 0.9) {
+          this.setState(GameState.VICTORY);
+        }
+      } else {
+        gp.victoryDelay = 0;
+      }
+    }
+
+    /** Validates and activates a collected glyph symbol inside the HUD sequence panel. */
+    activateGlyphInHud(glyphType) {
+      const gp = this.glyphPuzzle;
+      const frag = gp.fragments.find((f) => f.type === glyphType);
+      if (!frag || !frag.collected || gp.solved) {
+        return;
+      }
+      if (gp.activatedSequence.includes(glyphType)) {
+        return;
+      }
+
+      const expected = gp.targetSequence[gp.activatedSequence.length];
+      if (glyphType === expected) {
+        gp.activatedSequence.push(glyphType);
+        gp.errorFlash = 0;
+
+        this.interactPulses.push({
+          x: COURT_BOUNDS.centerX,
+          y: COURT_BOUNDS.centerY,
+          radius: 16,
+          maxRadius: 112,
+          life: 0,
+          duration: 0.48,
+          color: "#49e3c6",
+        });
+
+        if (gp.activatedSequence.length === gp.targetSequence.length) {
+          gp.solved = true;
+        }
+      } else {
+        // Incorrect order resets activated sequence while preserving collected fragments
+        gp.activatedSequence = [];
+        gp.errorFlash = 0.85;
+      }
+
+      this.updateGlyphPuzzleHud();
+      if (document.activeElement instanceof HTMLElement && this.state === GameState.PLAYING) {
+        document.activeElement.blur();
+      }
+    }
+
+    /** Synchronizes the interactive Glyph Sequence HUD buttons, steps, and status text. */
+    updateGlyphPuzzleHud() {
+      const gp = this.glyphPuzzle;
+      const collectedSet = new Set(gp.fragments.filter((f) => f.collected).map((f) => f.type));
+      const collectedCount = collectedSet.size;
+
+      for (const btn of this.ui.glyphButtons) {
+        const g = btn.dataset.glyph;
+        const isCollected = collectedSet.has(g);
+        const isActivated = gp.activatedSequence.includes(g);
+        btn.disabled = !isCollected || gp.solved || isActivated;
+        btn.classList.toggle("locked", !isCollected);
+        btn.classList.toggle("activated", isActivated);
+      }
+
+      this.ui.glyphSeqSteps.forEach((stepEl, idx) => {
+        stepEl.classList.toggle("done", idx < gp.activatedSequence.length);
+      });
+
+      this.ui.glyphHud.classList.toggle("error", gp.errorFlash > 0);
+      this.ui.glyphHud.classList.toggle("solved", gp.solved);
+      this.ui.glyphHudStatus.classList.toggle("error", gp.errorFlash > 0);
+      this.ui.glyphHudStatus.classList.toggle("solved", gp.solved);
+
+      if (gp.errorFlash > 0) {
+        this.ui.glyphHudStatus.textContent = "WRONG ORDER · RESET";
+      } else if (gp.solved) {
+        this.ui.glyphHudStatus.textContent = "SEQUENCE VALIDATED";
+      } else if (collectedCount < gp.fragments.length) {
+        this.ui.glyphHudStatus.textContent = `${collectedCount}/4 FOUND`;
+      } else {
+        this.ui.glyphHudStatus.textContent = `${gp.activatedSequence.length}/4 ACTIVE`;
+      }
     }
 
     /** Updates the real-time sharpness percentage readout in the HUD. */
@@ -2318,8 +2504,9 @@
       this.drawWaterBasins(ctx, palette);
       this.drawCarvedGlyphsAndChannels(ctx, palette);
 
-      // Layer 6: Central sunken aperture dais & counter-rotating seal rings
+      // Layer 6: Central sunken aperture dais & collectible glyph fragments
       this.drawCentralApertureDais(ctx, palette);
+      this.drawGlyphFragments(ctx, palette);
 
       // Layer 7: Depth-sorted monuments, braziers, player character, and sunlight beam network
       this.drawDepthSortedEntities(ctx, palette);
@@ -2734,6 +2921,58 @@
       ctx.fillText(`SHARP ${sil.sharpnessPercent}%`, 0, 71);
 
       ctx.restore();
+    }
+
+    /** Renders uncollected floating ancient glyph fragments around the temple court. */
+    drawGlyphFragments(ctx, palette) {
+      for (const frag of this.glyphPuzzle.fragments) {
+        if (frag.collected) {
+          continue;
+        }
+        const bob = Math.sin(this.ambientClock * 3.1 + frag.phase) * 4;
+        const fx = frag.x;
+        const fy = frag.y - 12 + bob;
+
+        ctx.save();
+
+        // Ground shadow beneath floating fragment
+        ctx.fillStyle = "rgba(18, 10, 4, 0.36)";
+        ctx.beginPath();
+        ctx.ellipse(frag.x, frag.y + 3, 12, 5.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Outer glowing pickup halo
+        const halo = ctx.createRadialGradient(fx, fy, 2, fx, fy, 26);
+        halo.addColorStop(0, "rgba(104, 255, 227, 0.55)");
+        halo.addColorStop(0.6, "rgba(242, 203, 110, 0.22)");
+        halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 26, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Carved sandstone medallion backing
+        ctx.fillStyle = "#3a2513";
+        ctx.strokeStyle = "#68ffe3";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Ancient glyph symbol etched on fragment
+        this.drawCarvedGlyphSymbol(
+          ctx,
+          fx,
+          fy,
+          9.5,
+          frag.type,
+          { core: "#7efee6", glow: palette.glow, intensity: 1.0 },
+          1.0
+        );
+
+        ctx.restore();
+      }
     }
 
     /** Depth-sorts architectural obelisks, interactive obelisks, braziers, and player by Y. */

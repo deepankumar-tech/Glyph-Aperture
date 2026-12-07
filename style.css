@@ -320,6 +320,142 @@ body {
   color: var(--sand-cream);
 }
 
+/* Phase 10 Interactive Glyph Puzzle HUD */
+.glyph-hud {
+  position: absolute;
+  bottom: 52px;
+  right: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(18, 12, 8, 0.88);
+  border: 1px solid rgba(223, 184, 122, 0.4);
+  backdrop-filter: blur(4px);
+  z-index: 12;
+  pointer-events: auto;
+  transition: opacity 180ms ease, border-color 180ms ease, transform 160ms ease;
+}
+
+.glyph-hud.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.glyph-hud.error {
+  border-color: var(--glyph-ember);
+  box-shadow: 0 0 18px rgba(228, 107, 69, 0.35);
+}
+
+.glyph-hud.solved {
+  border-color: var(--glyph-teal);
+  box-shadow: 0 0 22px rgba(73, 227, 198, 0.28);
+}
+
+.glyph-hud-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.glyph-hud-title {
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--sand-gold);
+}
+
+.glyph-hud-status {
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--sand-cream);
+}
+
+.glyph-hud-status.solved {
+  color: var(--glyph-teal);
+}
+
+.glyph-hud-status.error {
+  color: var(--glyph-ember);
+}
+
+.glyph-seq-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  color: var(--sand-muted);
+}
+
+.seq-step {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(223, 184, 122, 0.22);
+  background: rgba(38, 25, 16, 0.7);
+}
+
+.seq-step.done {
+  border-color: rgba(73, 227, 198, 0.6);
+  background: rgba(73, 227, 198, 0.16);
+  color: var(--glyph-teal);
+}
+
+.seq-arrow {
+  opacity: 0.5;
+}
+
+.glyph-buttons {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.glyph-slot-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(223, 184, 122, 0.45);
+  background: linear-gradient(180deg, #4b3421, #2e1e12);
+  color: var(--sand-cream);
+  cursor: pointer;
+  transition: transform 110ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.glyph-slot-btn:hover:not(:disabled) {
+  border-color: var(--sand-gold);
+  transform: translateY(-1px);
+}
+
+.glyph-slot-btn.locked {
+  opacity: 0.38;
+  cursor: not-allowed;
+  border-color: rgba(223, 184, 122, 0.18);
+}
+
+.glyph-slot-btn.activated {
+  border-color: var(--glyph-teal);
+  background: linear-gradient(180deg, rgba(44, 118, 106, 0.85), rgba(22, 66, 59, 0.9));
+  color: #b7fff2;
+}
+
+.glyph-icon {
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.glyph-name {
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
 /* Overlays */
 .overlay {
   position: absolute;
