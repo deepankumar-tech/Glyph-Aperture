@@ -454,6 +454,120 @@ body {
   color: var(--glyph-ember);
 }
 
+/* Phase 16 Ordered Silhouette Challenge */
+.silhouette-challenge-hud {
+  position: absolute;
+  bottom: 52px;
+  left: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 276px;
+  max-width: calc(100% - 28px);
+  padding: 8px 10px;
+  border: 1px solid rgba(223, 184, 122, 0.4);
+  border-radius: 9px;
+  background: rgba(18, 12, 8, 0.88);
+  backdrop-filter: blur(4px);
+  color: var(--sand-cream);
+  pointer-events: none;
+  z-index: 12;
+  transition: opacity 180ms ease, border-color 180ms ease;
+}
+
+.silhouette-challenge-hud.hidden {
+  opacity: 0;
+}
+
+.challenge-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.challenge-title,
+.challenge-progress {
+  font-size: 0.63rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.challenge-title {
+  color: var(--sand-gold);
+}
+
+.challenge-progress {
+  color: var(--glyph-teal);
+}
+
+.challenge-steps {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.challenge-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: rgba(244, 223, 186, 0.58);
+  font-size: 0.64rem;
+  line-height: 1.25;
+}
+
+.challenge-step-number {
+  display: inline-flex;
+  flex: 0 0 15px;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border: 1px solid rgba(223, 184, 122, 0.3);
+  border-radius: 50%;
+  font-size: 0.55rem;
+}
+
+.challenge-step.current {
+  color: #ffd27c;
+}
+
+.challenge-step.current .challenge-step-number {
+  border-color: #ffd27c;
+  background: rgba(255, 210, 124, 0.14);
+}
+
+.challenge-step.complete {
+  color: var(--glyph-teal);
+}
+
+.challenge-step.complete .challenge-step-number {
+  border-color: rgba(73, 227, 198, 0.65);
+  background: rgba(73, 227, 198, 0.12);
+}
+
+.challenge-status,
+.challenge-score {
+  margin: 0;
+  font-size: 0.62rem;
+  line-height: 1.35;
+}
+
+.challenge-status {
+  min-height: 1.7em;
+  color: var(--sand-cream);
+}
+
+.challenge-score {
+  padding-top: 4px;
+  border-top: 1px solid rgba(223, 184, 122, 0.2);
+  color: var(--sand-gold);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
 .glyph-seq-preview {
   display: flex;
   align-items: center;
@@ -722,5 +836,12 @@ kbd {
 
   .phase-hint {
     display: none;
+  }
+
+  .silhouette-challenge-hud {
+    bottom: 178px;
+    left: 8px;
+    width: 252px;
+    max-width: calc(100% - 16px);
   }
 }

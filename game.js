@@ -7,6 +7,10 @@
   const TIDE_SYNC_LEVEL = 0.72;
   const ENVIRONMENT_MIN_SUNLIGHT = 0.62;
   const ENVIRONMENT_MIN_VISIBILITY = 0.42;
+  const SILHOUETTE_MIN_SHARPNESS = 80;
+  const SILHOUETTE_RADIUS_TOLERANCE = 4;
+  const SILHOUETTE_CENTER_TOLERANCE = 8;
+  const WIND_TRIM_TOLERANCE = 1;
 
   /** Extra horizontal/vertical buffer margin so parallax shifts never expose edges. */
   const PARALLAX_OVERSCAN = 64;
@@ -255,6 +259,12 @@
         hudSunBar: document.getElementById("hud-sun-bar"),
         phaseControls: document.getElementById("phase-controls"),
         glyphHud: document.getElementById("glyph-puzzle-hud"),
+        challengeHud: document.getElementById("silhouette-challenge-hud"),
+        challengeProgress: document.getElementById("challenge-progress"),
+        challengeSteps: Array.from(document.querySelectorAll(".challenge-step")),
+        challengeStatus: document.getElementById("challenge-status"),
+        challengeScore: document.getElementById("challenge-score"),
+        victoryAlignmentScore: document.getElementById("victory-alignment-score"),
         glyphHudStatus: document.getElementById("glyph-hud-status"),
         glyphButtons: Array.from(document.querySelectorAll(".glyph-slot-btn")),
         glyphSeqSteps: Array.from(document.querySelectorAll(".seq-step")),
@@ -315,6 +325,7 @@
       this.lightNetwork = this.createLightNetworkState();
       this.sunlight = this.createSunlightState();
       this.silhouette = this.createSilhouetteState();
+      this.silhouetteChallenge = this.createSilhouetteChallengeState();
       this.glyphPuzzle = this.createGlyphPuzzleState();
       this.desertWind = this.createDesertWindState();
       this.sandPool = this.createSandPool(360);
@@ -689,6 +700,20 @@
       };
     }
 
+    /** Creates the ordered Phase 16 silhouette challenge and capture-score state. */
+    createSilhouetteChallengeState() {
+      return {
+        stageIndex: 0,
+        completed: false,
+        windTrim: 0,
+        windTrimTarget: 0,
+        windTrimTouched: false,
+        captureScore: null,
+        feedback: "Activate the West obelisk with SPACE.",
+        feedbackTimer: 0,
+      };
+    }
+
     /** Creates the Two-Node Sunlight Network state linking Sun -> Node 1 -> Node 2 -> Central Screen. */
     createLightNetworkState() {
       return {
@@ -849,7 +874,7 @@
     createEnvironmentalHazards() {
       return [
         {
-          id: "SAND ROLLER NORTH",
+          id: "SAND ROLLER A",
           x: 0,
           y: 0,
           radius: 16,
@@ -860,13 +885,13 @@
           rotation: 0,
         },
         {
-          id: "SAND ROLLER SOUTH",
+          id: "SAND ROLLER B",
           x: 0,
           y: 0,
           radius: 16,
           orbitX: 218,
           orbitY: 124,
-          speed: -0.34,
+          speed: 0.34,
           phase: Math.PI,
           rotation: 0,
         },
@@ -1718,8 +1743,14 @@
             } else if (key === "e") {
               this.triggerPlayerInteraction();
             }
+          } else if ((key === "z" || key === "x") && !event.repeat) {
+            this.adjustWindTrim(key === "x" ? 1 : -1);
           } else if (key === "f" && !event.repeat) {
-            this.triggerPlayerInteraction();
+            if (this.silhouetteChallenge.stageIndex === 5) {
+              this.captureSilhouette();
+            } else {
+              this.triggerPlayerInteraction();
+            }
           } else if (key === "1" && !event.repeat) {
             this.activateGlyphInHud("sun");
           } else if (key === "2" && !event.repeat) {
@@ -1806,6 +1837,7 @@
       this.lightNetwork = this.createLightNetworkState();
       this.sunlight = this.createSunlightState();
       this.silhouette = this.createSilhouetteState();
+      this.silhouetteChallenge = this.createSilhouetteChallengeState();
       this.glyphPuzzle = this.createGlyphPuzzleState();
       this.desertWind = this.createDesertWindState();
       this.erosion = this.createErosionState();
@@ -1823,8 +1855,10 @@
       this.updateSunlightHud();
       this.updateSharpnessHud();
       this.updateGlyphPuzzleHud();
+      this.updateSilhouetteChallengeHud();
       this.updateWindHud();
       this.updateTideHud();
+      this.ui.victoryAlignmentScore.textContent = "—";
       this.setState(targetState);
     }
 
@@ -1853,9 +1887,11 @@
       this.ui.phaseControls.classList.toggle("hidden", nextState !== GameState.PLAYING);
       this.ui.contextBanner.classList.toggle("hidden", nextState !== GameState.PLAYING);
       this.ui.glyphHud.classList.toggle("hidden", nextState !== GameState.PLAYING);
+      this.ui.challengeHud.classList.toggle("hidden", !showHud);
       if (nextState === GameState.PLAYING) {
         this.updateContextualBanner();
         this.updateGlyphPuzzleHud();
+        this.updateSilhouetteChallengeHud();
       }
 
       this.ui.hudBadge.textContent = nextState;
@@ -1964,6 +2000,7 @@
       this.updateSilhouetteSystem(dt);
 
       if (this.state === GameState.PLAYING) {
+        this.updateSilhouetteChallenge(dt);
         this.updateGlyphPuzzle(dt);
         this.updateContextualBanner();
       }
@@ -2499,7 +2536,11 @@
       const sunDirX = clamp((this.sunlight.x - COURT_BOUNDS.centerX) / 500, -1, 1);
       const sunDirY = clamp((this.sunlight.y - 120) / 160, -1, 1);
       const misalignSkew = 1 - alignmentFactor;
-      const goalOffX = (sunDirX * 14 + (node2.displayRotation - node2.targetRotation) * 0.04) * misalignSkew;
+      const windOffsetX = this.getWindProjectionOffset();
+      const goalOffX =
+        (sunDirX * 14 + (node2.displayRotation - node2.targetRotation) * 0.04) * misalignSkew +
+        windOffsetX +
+        this.silhouetteChallenge.windTrim;
       const goalOffY = (sunDirY * 10 + (node1.displayRotation - node1.targetRotation) * 0.03) * misalignSkew;
 
       const damp = 1 - Math.exp(-8 * dt);
@@ -2520,6 +2561,204 @@
       sil.penumbraWidth = lerp(20, 1.5, sil.sharpness);
 
       this.updateSharpnessHud();
+    }
+
+    /** Returns the lateral wind displacement applied to the projected silhouette. */
+    getWindProjectionOffset() {
+      return (
+        this.desertWind.dirX * this.desertWind.effectiveIntensity * 10 +
+        this.desertWind.dirY * this.desertWind.gustFactor * 3
+      );
+    }
+
+    /** Advances or rewinds the ordered six-stage challenge as world conditions change. */
+    updateSilhouetteChallenge(dt) {
+      const challenge = this.silhouetteChallenge;
+      challenge.feedbackTimer = Math.max(0, challenge.feedbackTimer - dt);
+      challenge.windTrimTarget = clamp(Math.round(-this.getWindProjectionOffset()), -12, 12);
+
+      if (challenge.completed) {
+        this.updateSilhouetteChallengeHud();
+        return;
+      }
+
+      const [node1, node2] = this.interactiveObelisks;
+      const previousStage = challenge.stageIndex;
+      if (challenge.stageIndex >= 1 && node1.rotation !== node1.targetRotation) {
+        challenge.stageIndex = 0;
+      } else if (challenge.stageIndex >= 2 && node1.focus < node1.requiredFocus) {
+        challenge.stageIndex = 1;
+      } else if (
+        challenge.stageIndex >= 3 &&
+        (node2.rotation !== node2.targetRotation || node2.focus < node2.requiredFocus)
+      ) {
+        challenge.stageIndex = 2;
+      } else if (challenge.stageIndex >= 4 && !this.lightNetwork.projectionActive) {
+        challenge.stageIndex = 3;
+      } else if (
+        challenge.stageIndex >= 5 &&
+        Math.abs(challenge.windTrim - challenge.windTrimTarget) > WIND_TRIM_TOLERANCE
+      ) {
+        challenge.stageIndex = 4;
+      }
+
+      if (challenge.stageIndex < previousStage) {
+        challenge.feedback =
+          challenge.stageIndex === 3
+            ? "The tide or relay shifted; wait for the flood window again."
+            : "An alignment shifted; restore the earlier obelisk settings.";
+        challenge.feedbackTimer = 2.4;
+      }
+
+      if (challenge.stageIndex === 3 && this.lightNetwork.projectionActive) {
+        challenge.stageIndex = 4;
+        challenge.feedback = "Flood relay synchronized. Compensate for the wind with Z/X.";
+        challenge.feedbackTimer = 2.4;
+      }
+
+      if (
+        challenge.stageIndex === 4 &&
+        challenge.windTrimTouched &&
+        Math.abs(challenge.windTrim - challenge.windTrimTarget) <= WIND_TRIM_TOLERANCE
+      ) {
+        challenge.stageIndex = 5;
+        challenge.feedback = "Wind compensated. Match the silhouette, then capture with F.";
+        challenge.feedbackTimer = 2.4;
+      }
+
+      this.updateSilhouetteChallengeHud();
+    }
+
+    /** Adjusts the lateral wind compensation used by the projected silhouette. */
+    adjustWindTrim(delta) {
+      const challenge = this.silhouetteChallenge;
+      if (challenge.completed || (challenge.stageIndex !== 4 && challenge.stageIndex !== 5)) {
+        return;
+      }
+      challenge.windTrim = clamp(challenge.windTrim + delta, -12, 12);
+      challenge.windTrimTouched = true;
+      challenge.feedbackTimer = 0;
+      this.updateSilhouetteChallengeHud();
+    }
+
+    /** Validates the silhouette capture and records a reproducible 0–100 alignment score. */
+    captureSilhouette() {
+      const challenge = this.silhouetteChallenge;
+      if (challenge.completed) {
+        return true;
+      }
+      if (challenge.stageIndex !== 5) {
+        challenge.feedback = "Complete the tide and wind stages before capturing.";
+        challenge.feedbackTimer = 2.4;
+        this.updateSilhouetteChallengeHud();
+        return false;
+      }
+
+      const sil = this.silhouette;
+      const radiusError = Math.abs(sil.projectedRadius - sil.targetRadius);
+      const centerError = Math.hypot(sil.offsetX, sil.offsetY);
+      const windError = Math.abs(challenge.windTrim - challenge.windTrimTarget);
+      const issues = [];
+
+      if (!this.environment.ready || !this.lightNetwork.projectionActive) {
+        issues.push("restore the flood relay");
+      }
+      if (windError > WIND_TRIM_TOLERANCE) {
+        issues.push("re-trim for the current wind");
+      }
+      if (radiusError > SILHOUETTE_RADIUS_TOLERANCE) {
+        issues.push("match the dashed target size");
+      }
+      if (centerError > SILHOUETTE_CENTER_TOLERANCE) {
+        issues.push("center the projection");
+      }
+      if (sil.sharpnessPercent < SILHOUETTE_MIN_SHARPNESS) {
+        issues.push(`raise sharpness to ${SILHOUETTE_MIN_SHARPNESS}%`);
+      }
+
+      if (issues.length > 0) {
+        challenge.feedback = `CAPTURE REJECTED · ${issues.join(" · ")}`;
+        challenge.feedbackTimer = 3;
+        this.updateSilhouetteChallengeHud();
+        return false;
+      }
+
+      const sizeAccuracy = clamp(1 - radiusError / (sil.targetRadius * 0.25), 0, 1);
+      const centerAccuracy = clamp(1 - centerError / 20, 0, 1);
+      const sharpnessAccuracy = clamp(sil.sharpnessPercent / 100, 0, 1);
+      const windAccuracy = clamp(1 - windError / (WIND_TRIM_TOLERANCE + 1), 0, 1);
+      challenge.captureScore = Math.round(
+        (sizeAccuracy * 0.3 +
+          centerAccuracy * 0.25 +
+          sharpnessAccuracy * 0.25 +
+          windAccuracy * 0.2) *
+          100,
+      );
+      challenge.completed = true;
+      challenge.stageIndex = 6;
+      challenge.feedback = `CAPTURE VALIDATED · ALIGNMENT SCORE ${challenge.captureScore}/100`;
+      challenge.feedbackTimer = 0;
+      this.ui.victoryAlignmentScore.textContent = `${challenge.captureScore} / 100`;
+      this.interactPulses.push({
+        x: COURT_BOUNDS.centerX,
+        y: 354,
+        radius: 24,
+        maxRadius: 100,
+        life: 0,
+        duration: 0.72,
+        color: "#68ffe3",
+      });
+      this.updateSilhouetteChallengeHud();
+      return true;
+    }
+
+    /** Refreshes the stage tracker, live validation metrics, and final score display. */
+    updateSilhouetteChallengeHud() {
+      const challenge = this.silhouetteChallenge;
+      if (!challenge || !this.ui.challengeHud) {
+        return;
+      }
+
+      const progressText = challenge.completed ? "6/6 · CAPTURED" : `${challenge.stageIndex + 1}/6`;
+      if (this.ui.challengeProgress.textContent !== progressText) {
+        this.ui.challengeProgress.textContent = progressText;
+      }
+      this.ui.challengeSteps.forEach((step, index) => {
+        step.classList.toggle("complete", challenge.completed || index < challenge.stageIndex);
+        step.classList.toggle("current", !challenge.completed && index === challenge.stageIndex);
+      });
+
+      let status = challenge.feedback;
+      if (!challenge.completed && challenge.feedbackTimer <= 0) {
+        const [node1, node2] = this.interactiveObelisks;
+        const centerError = Math.hypot(this.silhouette.offsetX, this.silhouette.offsetY);
+        if (challenge.stageIndex === 0) {
+          status = "Activate the West obelisk with SPACE.";
+        } else if (challenge.stageIndex === 1) {
+          status = `Focus the West aperture to 75% · now ${Math.round(node1.focus * 100)}%.`;
+        } else if (challenge.stageIndex === 2) {
+          status = `Align East to ${node2.targetRotation}° and focus to 75% · ${Math.round(node2.focus * 100)}%.`;
+        } else if (challenge.stageIndex === 3) {
+          status = `Wait for FLOOD ≥72% · tide ${this.tide.state} ${Math.round(this.tide.level * 100)}%.`;
+        } else if (challenge.stageIndex === 4) {
+          status = `Wind trim ${challenge.windTrim}px · target ${challenge.windTrimTarget}px · Z/X.`;
+        } else {
+          status =
+            `Radius ${Math.round(this.silhouette.projectedRadius)}/${this.silhouette.targetRadius} · ` +
+            `center ${Math.round(centerError)}px · sharp ${this.silhouette.sharpnessPercent}% · press F.`;
+        }
+      }
+
+      const scoreText =
+        challenge.captureScore === null
+          ? "ALIGNMENT SCORE —"
+          : `ALIGNMENT SCORE ${challenge.captureScore} / 100`;
+      if (this.ui.challengeStatus.textContent !== status) {
+        this.ui.challengeStatus.textContent = status;
+      }
+      if (this.ui.challengeScore.textContent !== scoreText) {
+        this.ui.challengeScore.textContent = scoreText;
+      }
     }
 
     /** Checks fragment collection, error flash decay, and full puzzle/sunlight win-loss. */
@@ -2574,11 +2813,12 @@
         return;
       }
 
-      // Full ritual completion: Glyph Sequence solved + Light Network locked + Sharpness >= 80%
+      // Victory requires the glyph sequence, relay, sharp projection, and a validated capture.
       if (
         gp.solved &&
+        this.silhouetteChallenge.completed &&
         this.lightNetwork.projectionActive &&
-        this.silhouette.sharpnessPercent >= 80
+        this.silhouette.sharpnessPercent >= SILHOUETTE_MIN_SHARPNESS
       ) {
         gp.victoryDelay += dt;
         if (gp.victoryDelay >= 0.9) {
@@ -2743,6 +2983,22 @@
       iob.irisRotation += rotDeltaDeg;
       iob.pulseBoost = Math.max(iob.pulseBoost, 0.35);
       this.refreshObeliskStatus(iob);
+      const challenge = this.silhouetteChallenge;
+      if (challenge.stageIndex === 1 && iob.nodeIndex === 1 && iob.focus >= iob.requiredFocus) {
+        challenge.stageIndex = 2;
+        challenge.feedback = "West aperture focused. Align and focus the East obelisk.";
+        challenge.feedbackTimer = 2.4;
+      } else if (
+        challenge.stageIndex === 2 &&
+        iob.nodeIndex === 2 &&
+        iob.rotation === iob.targetRotation &&
+        iob.focus >= iob.requiredFocus
+      ) {
+        challenge.stageIndex = 3;
+        challenge.feedback = "Both obelisks aligned. Wait for the synchronized flood.";
+        challenge.feedbackTimer = 2.4;
+      }
+      this.updateSilhouetteChallengeHud();
 
       const p = this.player;
       p.interactTimer = Math.max(p.interactTimer, 0.22);
@@ -2764,6 +3020,26 @@
       iob.rotation = (iob.rotation + 90) % 360;
       this.refreshObeliskStatus(iob);
       iob.pulseBoost = 1.0;
+      const challenge = this.silhouetteChallenge;
+      if (
+        challenge.stageIndex === 0 &&
+        iob.nodeIndex === 1 &&
+        iob.rotation === iob.targetRotation
+      ) {
+        challenge.stageIndex = 1;
+        challenge.feedback = "West obelisk activated. Focus its aperture with E.";
+        challenge.feedbackTimer = 2.4;
+      } else if (
+        challenge.stageIndex === 2 &&
+        iob.nodeIndex === 2 &&
+        iob.rotation === iob.targetRotation &&
+        iob.focus >= iob.requiredFocus
+      ) {
+        challenge.stageIndex = 3;
+        challenge.feedback = "Both obelisks aligned. Wait for the synchronized flood.";
+        challenge.feedbackTimer = 2.4;
+      }
+      this.updateSilhouetteChallengeHud();
 
       const p = this.player;
       p.interactTimer = p.interactDuration;
@@ -2826,6 +3102,9 @@
       const eventWarnings = [];
       if (this.tide.timer <= 5) {
         eventWarnings.push(`TIDE SHIFT IN ${Math.ceil(this.tide.timer)}s`);
+      }
+      if (this.desertWind.shiftTimer <= 5) {
+        eventWarnings.push(`WIND SHIFT IN ${Math.ceil(this.desertWind.shiftTimer)}s`);
       }
       if (this.desertWind.gustFactor <= 0.05 && this.desertWind.gustTimer <= 5) {
         eventWarnings.push(`GUST IN ${Math.ceil(this.desertWind.gustTimer)}s`);
@@ -3980,9 +4259,9 @@
           ? "#65d5e5"
           : waitingEnvironment
             ? "#ffd27c"
-          : isWarm
-            ? "#f2cb6e"
-            : "#c89454";
+            : isWarm
+              ? "#f2cb6e"
+              : "#c89454";
       const statePalette = {
         core: stateColor,
         glow: ob.activated
@@ -3991,7 +4270,7 @@
             ? "rgba(101, 213, 229, 0.48)"
             : waitingEnvironment
               ? "rgba(255, 190, 91, 0.48)"
-            : "rgba(242, 203, 110, 0.4)",
+              : "rgba(242, 203, 110, 0.4)",
         intensity: ob.activated ? 1.0 : isWarm || waitingTide || waitingEnvironment ? 0.78 : 0.42,
       };
 
@@ -4608,9 +4887,9 @@
             ? "#65d5e5"
             : activeOb.state === "WAITING ENVIRONMENT"
               ? "#ffd27c"
-            : activeOb.state === "ALIGNED" || activeOb.state === "TUNING"
-              ? "#f2cb6e"
-              : "#dfb87a";
+              : activeOb.state === "ALIGNED" || activeOb.state === "TUNING"
+                ? "#f2cb6e"
+                : "#dfb87a";
 
         ctx.save();
         ctx.fillStyle = "rgba(18, 12, 8, 0.92)";

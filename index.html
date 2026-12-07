@@ -85,10 +85,28 @@
         </div>
       </aside>
 
-      <!-- Phase 15 Environmental Challenge Controls Bar (subtle bottom bar during PLAYING) -->
-      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 15 Environmental Challenge Controls">
-        <span class="phase-tag">PHASE 15 · ENVIRONMENT</span>
-        <span class="phase-hint">WASD Move · Space Rotate · Q/E Focus · Shift Leap · 1-4 Glyphs</span>
+      <!-- Phase 16 ordered silhouette challenge tracker -->
+      <aside id="silhouette-challenge-hud" class="silhouette-challenge-hud hidden" aria-label="Six-stage silhouette challenge">
+        <div class="challenge-header">
+          <span class="challenge-title">SILHOUETTE CHALLENGE</span>
+          <span id="challenge-progress" class="challenge-progress">1/6</span>
+        </div>
+        <ol class="challenge-steps">
+          <li class="challenge-step current"><span class="challenge-step-number">1</span>Activate West obelisk</li>
+          <li class="challenge-step"><span class="challenge-step-number">2</span>Focus West aperture</li>
+          <li class="challenge-step"><span class="challenge-step-number">3</span>Align and focus East</li>
+          <li class="challenge-step"><span class="challenge-step-number">4</span>Wait for synchronized tide</li>
+          <li class="challenge-step"><span class="challenge-step-number">5</span>Compensate for wind</li>
+          <li class="challenge-step"><span class="challenge-step-number">6</span>Capture the silhouette</li>
+        </ol>
+        <p id="challenge-status" class="challenge-status">Activate the West obelisk with SPACE.</p>
+        <p id="challenge-score" class="challenge-score">ALIGNMENT SCORE —</p>
+      </aside>
+
+      <!-- Phase 16 controls for the ordered challenge -->
+      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 16 Challenge Controls">
+        <span class="phase-tag">PHASE 16 · ALIGNMENT</span>
+        <span class="phase-hint">Move WASD · Dial Space · Focus Q/E · Wind Z/X · Capture F · Leap Shift · Glyphs 1–4</span>
         <div class="phase-actions">
           <button id="btn-toggle-debug" class="mini-btn" type="button" aria-pressed="false">Colliders</button>
           <button id="btn-preview-victory" class="mini-btn" type="button">Victory</button>
@@ -100,10 +118,10 @@
       <section id="overlay-menu" class="overlay active" role="dialog" aria-labelledby="menu-title">
         <div class="tablet-card">
           <div class="tablet-emblem" aria-hidden="true">◈</div>
-          <p class="tablet-kicker">PHASE XV · ENVIRONMENTAL CHALLENGES</p>
+          <p class="tablet-kicker">PHASE XVI · SILHOUETTE CHALLENGE</p>
           <h1 id="menu-title" class="tablet-title">GLYPH APERTURE CONTROL</h1>
           <p class="tablet-subtitle">
-            Reveal glyph paths at ebb, then align both obelisks during a high flood with at least 62% sunlight and 42% visibility. Windblown sand rollers follow predictable tracks; use Shift to leap over them.
+            In order: activate and focus the West obelisk, align and focus the East, wait for the flood relay, trim wind with Z/X, then press F when the centered silhouette matches its target. Capture is scored; complete the glyph sequence to win.
           </p>
           <div class="tablet-actions">
             <button id="btn-start" class="stone-btn primary" type="button">ENTER THE COURT</button>
@@ -137,6 +155,7 @@
             The sandstone monoliths resonate in unison. The aperture seal stands open.
           </p>
           <p class="tablet-stat">Court Time: <strong id="victory-time">00:00</strong></p>
+          <p class="tablet-stat">Alignment Score: <strong id="victory-alignment-score">—</strong></p>
           <div class="tablet-actions">
             <button id="btn-play-again-victory" class="stone-btn primary" type="button">PLAY AGAIN</button>
             <button id="btn-menu-victory" class="stone-btn ghost" type="button">MAIN MENU</button>
