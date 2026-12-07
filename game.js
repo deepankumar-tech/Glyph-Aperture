@@ -244,6 +244,7 @@
         hud: document.getElementById("hud"),
         hudBadge: document.getElementById("hud-state-badge"),
         hudSharpness: document.getElementById("hud-sharpness"),
+        hudWind: document.getElementById("hud-wind"),
         hudTimer: document.getElementById("hud-timer"),
         hudSunlight: document.getElementById("hud-sunlight"),
         hudSunBar: document.getElementById("hud-sun-bar"),
@@ -307,6 +308,8 @@
       this.sunlight = this.createSunlightState();
       this.silhouette = this.createSilhouetteState();
       this.glyphPuzzle = this.createGlyphPuzzleState();
+      this.desertWind = this.createDesertWindState();
+      this.sandPool = this.createSandPool(360);
 
       // Offscreen cached background & static masonry buffers
       this.bgLayers = this.buildParallaxBackgroundLayers();
@@ -521,6 +524,47 @@
         sunHalo: [255, 216, 118],
         rayColor: [255, 232, 162],
       };
+    }
+
+    /** Creates Phase 11 Desert Wind Simulation state with periodic shifts and gusts. */
+    createDesertWindState() {
+      return {
+        angle: 0.12,
+        targetAngle: 0.12,
+        dirX: Math.cos(0.12),
+        dirY: Math.sin(0.12),
+        intensity: 0.35,
+        targetIntensity: 0.35,
+        effectiveIntensity: 0.35,
+        shiftTimer: 8.5,
+        gustTimer: 11.0,
+        gustElapsed: 3.2,
+        gustDuration: 3.2,
+        gustFactor: 0,
+        activeCount: 0,
+      };
+    }
+
+    /** Pre-allocates a fixed-size pool of 360 lightweight sand particles (zero GC churn). */
+    createSandPool(capacity = 360) {
+      const particles = new Array(capacity);
+      for (let i = 0; i < capacity; i += 1) {
+        particles[i] = {
+          active: false,
+          x: 0,
+          y: 0,
+          vx: 0,
+          vy: 0,
+          speed: 0,
+          size: 1.5,
+          alpha: 0.3,
+          life: 0,
+          maxLife: 3,
+          depth: 0.5,
+          streak: 1,
+        };
+      }
+      return { particles, capacity, cursor: 0 };
     }
 
     /** Creates Phase 10 collectible glyph fragments and sequence validation state. */
@@ -1532,10 +1576,17 @@
       this.sunlight = this.createSunlightState();
       this.silhouette = this.createSilhouetteState();
       this.glyphPuzzle = this.createGlyphPuzzleState();
+      this.desertWind = this.createDesertWindState();
+      for (const sp of this.sandPool.particles) {
+        sp.active = false;
+      }
+      this.sandPool.cursor = 0;
+      this.desertWind.activeCount = 0;
       this.colliders = this.buildCollisionWorld();
       this.updateSunlightHud();
       this.updateSharpnessHud();
       this.updateGlyphPuzzleHud();
+      this.updateWindHud();
       this.setState(targetState);
     }
 
@@ -1578,6 +1629,7 @@
       this.ui.gameoverTime.textContent = formatted;
       this.updateSunlightHud();
       this.updateSharpnessHud();
+      this.updateWindHud();
     }
 
     startLoop() {
@@ -1665,6 +1717,7 @@
       }
 
       this.updateLightNetwork(dt);
+      this.updateDesertWind(dt);
       this.updateSilhouetteSystem(dt);
 
       if (this.state === GameState.PLAYING) {
@@ -1692,9 +1745,11 @@
       }
 
       for (const ribbon of this.windRibbons) {
-        ribbon.x += ribbon.speed * dt;
+        ribbon.x += (ribbon.speed + this.desertWind.dirX * 55 * this.desertWind.effectiveIntensity) * dt;
         if (ribbon.x > LOGICAL_WIDTH + 60) {
           ribbon.x = -ribbon.w - 60;
+        } else if (ribbon.x < -ribbon.w - 60) {
+          ribbon.x = LOGICAL_WIDTH + 60;
         }
       }
 
@@ -1711,6 +1766,111 @@
           mote.y = -12;
         }
       }
+    }
+
+    /** Shifts prevailing wind periodically, shapes gusts, and advances the pooled sand field. */
+    updateDesertWind(dt) {
+      const wind = this.desertWind;
+      wind.shiftTimer -= dt;
+      if (wind.shiftTimer <= 0) {
+        wind.targetAngle = Math.random() * Math.PI * 2;
+        wind.targetIntensity = 0.18 + Math.random() * 0.7;
+        wind.shiftTimer = 7 + Math.random() * 8;
+      }
+
+      wind.gustTimer -= dt;
+      if (wind.gustTimer <= 0) {
+        wind.gustElapsed = 0;
+        wind.gustDuration = 2.4 + Math.random() * 2;
+        wind.gustTimer = 12 + Math.random() * 10;
+      }
+      if (wind.gustElapsed < wind.gustDuration) {
+        wind.gustElapsed += dt;
+        const progress = clamp(wind.gustElapsed / wind.gustDuration, 0, 1);
+        wind.gustFactor = Math.sin(progress * Math.PI);
+      } else {
+        wind.gustFactor = 0;
+      }
+
+      const damp = 1 - Math.exp(-0.45 * dt);
+      const angleDelta = ((wind.targetAngle - wind.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      wind.angle = (wind.angle + angleDelta * damp + Math.PI * 2) % (Math.PI * 2);
+      wind.intensity += (wind.targetIntensity - wind.intensity) * (1 - Math.exp(-0.3 * dt));
+      wind.dirX = Math.cos(wind.angle);
+      wind.dirY = Math.sin(wind.angle);
+      wind.effectiveIntensity = Math.min(1, wind.intensity + wind.gustFactor * 0.32);
+
+      const pool = this.sandPool;
+      const targetCount = Math.round(120 + wind.intensity * 170 + wind.gustFactor * 60);
+      let activeCount = 0;
+      for (const particle of pool.particles) {
+        if (!particle.active) {
+          continue;
+        }
+        particle.life += dt;
+        if (particle.life >= particle.maxLife) {
+          particle.active = false;
+          continue;
+        }
+
+        const flutter = Math.sin(this.ambientClock * 2.1 + particle.x * 0.012) * 10;
+        const depthSpeed = 0.45 + particle.depth * 0.85;
+        particle.vx = (wind.dirX * particle.speed + -wind.dirY * flutter) * depthSpeed;
+        particle.vy = (wind.dirY * particle.speed * 0.42 + wind.dirX * flutter) * depthSpeed;
+        particle.x += particle.vx * dt;
+        particle.y += particle.vy * dt;
+        if (particle.x < -24 || particle.x > LOGICAL_WIDTH + 24 ||
+            particle.y < -24 || particle.y > LOGICAL_HEIGHT + 24) {
+          particle.active = false;
+          continue;
+        }
+        activeCount += 1;
+      }
+
+      let spawnBudget = Math.min(pool.capacity, Math.ceil(dt * 150));
+      while (activeCount < targetCount && spawnBudget > 0) {
+        const particle = pool.particles[pool.cursor];
+        pool.cursor = (pool.cursor + 1) % pool.capacity;
+        spawnBudget -= 1;
+        if (particle.active) {
+          continue;
+        }
+
+        particle.active = true;
+        particle.x = Math.random() * LOGICAL_WIDTH;
+        particle.y = Math.random() * LOGICAL_HEIGHT;
+        particle.depth = 0.2 + Math.random() * 0.8;
+        particle.speed = 38 + Math.random() * 58 + wind.intensity * 55;
+        particle.size = 0.7 + particle.depth * 1.7;
+        particle.alpha = 0.12 + particle.depth * 0.3;
+        particle.life = 0;
+        particle.maxLife = 3 + Math.random() * 5;
+        particle.streak = 3 + particle.depth * 7;
+        particle.vx = wind.dirX * particle.speed;
+        particle.vy = wind.dirY * particle.speed * 0.42;
+        activeCount += 1;
+      }
+      wind.activeCount = activeCount;
+
+      this.updateWindHud();
+    }
+
+    /** Synchronizes the wind direction, strength, and active gust in the HUD. */
+    updateWindHud() {
+      const el = this.ui.hudWind;
+      if (!el || !this.desertWind) {
+        return;
+      }
+
+      const wind = this.desertWind;
+      const arrows = ["→", "↘", "↓", "↙", "←", "↖", "↑", "↗"];
+      const direction = arrows[Math.round(wind.angle / (Math.PI / 4)) % arrows.length];
+      const strength = wind.effectiveIntensity < 0.38 ? "CALM" : wind.effectiveIntensity < 0.7 ? "BREEZY" : "STRONG";
+      const label = `${direction} ${wind.gustFactor > 0.35 ? "GUST" : strength}`;
+      if (el.textContent !== label) {
+        el.textContent = label;
+      }
+      el.classList.toggle("gust", wind.gustFactor > 0.35);
     }
 
     /** Advances moving sun position, brightness, sunset color transition, and countdown HUD. */
@@ -1738,6 +1898,7 @@
 
       this.updateSunlightHud();
       this.updateSharpnessHud();
+      this.updateWindHud();
     }
 
     /** Updates the real-time sunlight countdown timer and progress bar in the HUD. */
@@ -1830,7 +1991,8 @@
       const focusScore = clamp(((node1.displayFocus + node2.displayFocus) * 0.5) / 0.85, 0, 1);
       const sizeMatch = 1 - clamp(Math.abs(sil.projectedRadius - sil.targetRadius) / sil.targetRadius, 0, 1);
       const sunFactor = 0.75 + 0.25 * this.sunlight.brightness;
-      const rawSharpness = alignmentFactor * (0.45 * focusScore + 0.55 * sizeMatch) * sunFactor;
+      const windClarity = 1 - this.desertWind.intensity * 0.07 - this.desertWind.gustFactor * 0.16;
+      const rawSharpness = alignmentFactor * (0.45 * focusScore + 0.55 * sizeMatch) * sunFactor * windClarity;
 
       sil.sharpness = lerp(sil.sharpness, clamp(rawSharpness, 0, 1), damp);
       sil.sharpnessPercent = Math.round(sil.sharpness * 100);
@@ -3368,11 +3530,12 @@
       ctx.fill();
       ctx.stroke();
 
-      const sway = Math.sin(this.ambientClock * 11 + b.phase) * 2.5;
+      const windLean = this.desertWind.dirX * this.desertWind.effectiveIntensity * 7;
+      const sway = Math.sin(this.ambientClock * 11 + b.phase) * 2.5 + windLean;
       ctx.fillStyle = "#ff8c2b";
       ctx.beginPath();
-      ctx.moveTo(b.x - 8, b.y + 2);
-      ctx.quadraticCurveTo(b.x + sway, b.y - 21 * flicker, b.x + 8, b.y + 2);
+      ctx.moveTo(b.x - 8 + windLean * 0.2, b.y + 2);
+      ctx.quadraticCurveTo(b.x + sway, b.y - 21 * flicker, b.x + 8 + windLean * 0.2, b.y + 2);
       ctx.closePath();
       ctx.fill();
 
@@ -3833,6 +3996,46 @@
         ctx.arc(px, py, mote.size, 0, Math.PI * 2);
         ctx.fill();
       }
+
+      const wind = this.desertWind;
+      if (wind.gustFactor > 0.02) {
+        const centerX = LOGICAL_WIDTH / 2;
+        const centerY = LOGICAL_HEIGHT / 2;
+        const spanX = wind.dirX * LOGICAL_WIDTH * 0.55;
+        const spanY = wind.dirY * LOGICAL_HEIGHT * 0.55;
+        const haze = ctx.createLinearGradient(
+          centerX - spanX,
+          centerY - spanY,
+          centerX + spanX,
+          centerY + spanY
+        );
+        const hazeAlpha = 0.025 + wind.gustFactor * 0.09;
+        haze.addColorStop(0, "rgba(224, 177, 115, 0)");
+        haze.addColorStop(0.5, `rgba(224, 177, 115, ${hazeAlpha})`);
+        haze.addColorStop(1, "rgba(224, 177, 115, 0)");
+        ctx.fillStyle = haze;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+      }
+
+      for (const particle of this.sandPool.particles) {
+        if (!particle.active) {
+          continue;
+        }
+        const directionLength = Math.hypot(particle.vx, particle.vy) || 1;
+        const streakLength = particle.streak * (1 + wind.gustFactor * 1.8);
+        ctx.globalAlpha = particle.alpha * (0.72 + wind.gustFactor * 0.75);
+        ctx.strokeStyle = particle.depth > 0.7 ? "#ffe0aa" : "#c99a60";
+        ctx.lineWidth = particle.size;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(particle.x, particle.y);
+        ctx.lineTo(
+          particle.x - (particle.vx / directionLength) * streakLength,
+          particle.y - (particle.vy / directionLength) * streakLength
+        );
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
 
       // Subtle atmospheric framing vignette
       const vignette = ctx.createRadialGradient(
