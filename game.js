@@ -1982,16 +1982,6 @@
       document.getElementById("btn-menu-gameover").addEventListener("click", () => {
         this.initGame(GameState.MENU);
       });
-      document.getElementById("btn-preview-victory").addEventListener("click", () => {
-        if (this.state === GameState.PLAYING) {
-          this.setState(GameState.VICTORY);
-        }
-      });
-      document.getElementById("btn-preview-gameover").addEventListener("click", () => {
-        if (this.state === GameState.PLAYING) {
-          this.setState(GameState.GAME_OVER);
-        }
-      });
       document.getElementById("btn-toggle-debug").addEventListener("click", () => {
         this.toggleColliderDebug();
       });
@@ -2083,11 +2073,7 @@
           } else if ((key === "c" || key === "f3") && !event.repeat) {
             event.preventDefault();
             this.toggleColliderDebug();
-          } else if (key === "v") {
-            this.setState(GameState.VICTORY);
-          } else if (key === "g") {
-            this.setState(GameState.GAME_OVER);
-          } else if (key === "r") {
+          } else if (key === "r" && !event.repeat) {
             this.initGame(GameState.PLAYING);
           }
           return;
@@ -3234,7 +3220,6 @@
       if (gp.errorFlash > 0) {
         gp.errorFlash = Math.max(0, gp.errorFlash - dt);
         if (gp.errorFlash === 0) {
-          this.sound.playFragmentPickup();
           this.updateGlyphPuzzleHud();
         }
       }
@@ -4132,30 +4117,42 @@
       }
     }
 
+    /** Updates player dust/glyph particles in-place to avoid per-frame array allocations. */
     updatePlayerParticles(dt) {
-      const next = [];
-      for (const pt of this.player.particles) {
+      const particles = this.player.particles;
+      if (particles.length > 120) {
+        particles.length = 120;
+      }
+      const drag = Math.exp(-3.5 * dt);
+      for (let i = particles.length - 1; i >= 0; i -= 1) {
+        const pt = particles[i];
         pt.life += dt;
-        if (pt.life < pt.duration) {
+        if (pt.life >= pt.duration) {
+          particles[i] = particles[particles.length - 1];
+          particles.pop();
+        } else {
           pt.x += pt.vx * dt;
           pt.y += pt.vy * dt;
-          pt.vx *= Math.exp(-3.5 * dt);
-          pt.vy *= Math.exp(-3.5 * dt);
-          next.push(pt);
+          pt.vx *= drag;
+          pt.vy *= drag;
         }
       }
-      this.player.particles = next;
     }
 
+    /** Updates expanding interaction/activation rings in-place. */
     updateInteractPulses(dt) {
-      const next = [];
-      for (const pulse of this.interactPulses) {
+      const pulses = this.interactPulses;
+      if (pulses.length > 24) {
+        pulses.length = 24;
+      }
+      for (let i = pulses.length - 1; i >= 0; i -= 1) {
+        const pulse = pulses[i];
         pulse.life += dt;
-        if (pulse.life < pulse.duration) {
-          next.push(pulse);
+        if (pulse.life >= pulse.duration) {
+          pulses[i] = pulses[pulses.length - 1];
+          pulses.pop();
         }
       }
-      this.interactPulses = next;
     }
 
     /** Returns glyph lighting palette tuned to the active game state. */
