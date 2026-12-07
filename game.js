@@ -505,6 +505,9 @@
         contextBanner: document.getElementById("context-banner"),
         contextBadge: document.getElementById("context-badge"),
         contextText: document.getElementById("context-text"),
+        lastLightBanner: document.getElementById("last-light-banner"),
+        lastLightTimer: document.getElementById("last-light-timer"),
+        lastLightReqs: Array.from(document.querySelectorAll(".last-light-req")),
         victoryTime: document.getElementById("victory-time"),
         gameoverTime: document.getElementById("gameover-time"),
         overlays: {
@@ -564,6 +567,7 @@
       this.sunlight = this.createSunlightState();
       this.silhouette = this.createSilhouetteState();
       this.silhouetteChallenge = this.createSilhouetteChallengeState();
+      this.lastLight = this.createLastLightState();
       this.glyphPuzzle = this.createGlyphPuzzleState();
       this.desertWind = this.createDesertWindState();
       this.sandPool = this.createSandPool(360);
@@ -2155,6 +2159,7 @@
       this.sunlight = this.createSunlightState();
       this.silhouette = this.createSilhouetteState();
       this.silhouetteChallenge = this.createSilhouetteChallengeState();
+      this.lastLight = this.createLastLightState();
       this.glyphPuzzle = this.createGlyphPuzzleState();
       this.desertWind = this.createDesertWindState();
       this.erosion = this.createErosionState();
@@ -2174,6 +2179,7 @@
       this.updateNodeAlignmentHud();
       this.updateGlyphPuzzleHud();
       this.updateSilhouetteChallengeHud();
+      this.updateLastLightHud();
       this.updateWindHud();
       this.updateTideHud();
       this.ui.victoryAlignmentScore.textContent = "—";
@@ -2210,10 +2216,14 @@
       this.ui.contextBanner.classList.toggle("hidden", nextState !== GameState.PLAYING);
       this.ui.glyphHud.classList.toggle("hidden", nextState !== GameState.PLAYING);
       this.ui.challengeHud.classList.toggle("hidden", !showHud);
+      if (this.ui.lastLightBanner) {
+        this.ui.lastLightBanner.classList.toggle("hidden", nextState !== GameState.PLAYING || !this.lastLight.active);
+      }
       if (nextState === GameState.PLAYING) {
         this.updateContextualBanner();
         this.updateGlyphPuzzleHud();
         this.updateSilhouetteChallengeHud();
+        this.updateLastLightHud();
       }
 
       this.ui.hudBadge.textContent = nextState;
@@ -2383,7 +2393,8 @@
       if (this.state === GameState.PLAYING) {
         this.elapsedPlayTime += dt;
         this.ui.hudTimer.textContent = formatTime(this.elapsedPlayTime);
-        this.updateSunlight(dt);
+        const sunRate = this.lastLight && this.lastLight.active ? 1.25 : 1;
+        this.updateSunlight(dt * sunRate);
       } else {
         this.player.animTime += dt;
       }
@@ -2392,9 +2403,10 @@
         ob.pulseBoost = Math.max(0, ob.pulseBoost - dt * 1.4);
       }
 
-      this.updateDesertWind(dt);
+      const bossActive = this.lastLight && this.lastLight.active && !this.lastLight.outcomePending;
+      this.updateDesertWind(dt * (bossActive ? 1.65 : 1));
       this.updateErosion(dt);
-      this.updateTide(dt);
+      this.updateTide(dt * (bossActive ? 1.7 : 1));
       this.updateEnvironmentalHazards();
       this.updateEnvironmentalReadiness();
 
@@ -2441,6 +2453,7 @@
       if (this.state === GameState.PLAYING) {
         this.updateSilhouetteChallenge(dt);
         this.updateGlyphPuzzle(dt);
+        this.updateLastLight(dt);
         this.updateContextualBanner();
       }
 
@@ -3261,25 +3274,168 @@
         }
       }
 
-      // Sunset timeout triggers GAME-OVER
-      if (this.sunlight.remaining <= 0) {
+      // Sunset timeout triggers GAME-OVER (unless THE LAST LIGHT sequence is already resolving)
+      if (this.sunlight.remaining <= 0 && !this.lastLight.active) {
         this.setState(GameState.GAME_OVER);
         return;
       }
 
-      // Victory requires the glyph sequence, relay, sharp projection, and a validated capture.
+      // Trigger Phase 19 Final Boss Challenge: THE LAST LIGHT once glyphs and initial capture complete
       if (
         gp.solved &&
         this.silhouetteChallenge.completed &&
-        this.lightNetwork.projectionActive &&
-        this.silhouette.sharpnessPercent >= SILHOUETTE_MIN_SHARPNESS
+        !this.lastLight.active &&
+        !this.lastLight.completed
       ) {
-        gp.victoryDelay += dt;
-        if (gp.victoryDelay >= 0.9) {
+        this.startLastLightChallenge();
+      }
+    }
+
+    /** Creates the Phase 19 Final Boss Challenge ("THE LAST LIGHT") state. */
+    createLastLightState() {
+      return {
+        active: false,
+        completed: false,
+        duration: 32,
+        remaining: 32,
+        holdProgress: 0,
+        outcomePending: null,
+        sequenceTimer: 0,
+        requirements: {
+          obelisks: false,
+          focus: false,
+          tide: false,
+          silhouette: false,
+          glyphs: false,
+        },
+      };
+    }
+
+    /** Begins THE LAST LIGHT final challenge with heightened wind, tide, sunlight & aperture demands. */
+    startLastLightChallenge() {
+      const ll = this.lastLight;
+      ll.active = true;
+      ll.remaining = ll.duration;
+      ll.holdProgress = 0;
+      ll.outcomePending = null;
+      ll.sequenceTimer = 0;
+
+      for (const iob of this.interactiveObelisks) {
+        iob.requiredFocus = 0.85;
+        iob.apertureOpen = 0.42;
+        iob.focus = 0.42;
+        iob.rotation = (iob.targetRotation + 90) % 360;
+        this.refreshObeliskStatus(iob);
+      }
+      this.desertWind.gustTimer = 0.4;
+      this.tide.timer = Math.min(this.tide.timer, 4.5);
+      this.sound.playObeliskActivate();
+      this.interactPulses.push({
+        x: COURT_BOUNDS.centerX,
+        y: COURT_BOUNDS.centerY,
+        radius: 24,
+        maxRadius: 220,
+        life: 0,
+        duration: 0.75,
+        color: "#ff9b5e",
+      });
+      this.updateNodeAlignmentHud();
+      this.updateLastLightHud();
+    }
+
+    /** Updates THE LAST LIGHT countdown, 5-part simultaneous requirements, and victory/game-over sequences. */
+    updateLastLight(dt) {
+      const ll = this.lastLight;
+      if (!ll.active) {
+        return;
+      }
+
+      if (ll.outcomePending === "VICTORY") {
+        ll.sequenceTimer += dt;
+        if (ll.sequenceTimer >= 1.35) {
+          ll.active = false;
+          ll.completed = true;
           this.setState(GameState.VICTORY);
         }
+        return;
+      }
+
+      if (ll.outcomePending === "GAME_OVER") {
+        ll.sequenceTimer += dt;
+        if (ll.sequenceTimer >= 1.2) {
+          ll.active = false;
+          this.setState(GameState.GAME_OVER);
+        }
+        return;
+      }
+
+      ll.remaining = Math.max(0, ll.remaining - dt);
+      const [node1, node2] = this.interactiveObelisks;
+      const reqs = ll.requirements;
+      reqs.obelisks = Boolean(node1 && node2 && node1.status === "ALIGNED" && node2.status === "ALIGNED");
+      reqs.focus = Boolean(
+        node1 &&
+          node2 &&
+          node1.focus >= node1.requiredFocus &&
+          node2.focus >= node2.requiredFocus
+      );
+      reqs.tide = this.isTideSynchronized();
+      reqs.silhouette = Boolean(
+        this.lightNetwork.projectionActive && this.silhouette.sharpnessPercent >= SILHOUETTE_MIN_SHARPNESS
+      );
+      reqs.glyphs = Boolean(this.glyphPuzzle.solved);
+
+      const allMet = reqs.obelisks && reqs.focus && reqs.tide && reqs.silhouette && reqs.glyphs;
+      if (allMet) {
+        ll.holdProgress = Math.min(1, ll.holdProgress + dt);
+        if (ll.holdProgress >= 1) {
+          ll.outcomePending = "VICTORY";
+          ll.sequenceTimer = 0;
+          this.silhouette.captureFlash = 1;
+          this.sound.playCaptureSuccess();
+          this.interactPulses.push({
+            x: COURT_BOUNDS.centerX,
+            y: COURT_BOUNDS.centerY,
+            radius: 20,
+            maxRadius: 280,
+            life: 0,
+            duration: 1.1,
+            color: "#6fffe3",
+          });
+        }
       } else {
-        gp.victoryDelay = 0;
+        ll.holdProgress = Math.max(0, ll.holdProgress - dt * 1.4);
+      }
+
+      if ((ll.remaining <= 0 || this.sunlight.remaining <= 0) && !ll.outcomePending) {
+        ll.outcomePending = "GAME_OVER";
+        ll.sequenceTimer = 0;
+        this.sound.playGlyphError();
+      }
+
+      this.updateLastLightHud();
+    }
+
+    /** Synchronizes THE LAST LIGHT final countdown banner and requirement pills. */
+    updateLastLightHud() {
+      const ll = this.lastLight;
+      if (!this.ui.lastLightBanner) {
+        return;
+      }
+      const visible = this.state === GameState.PLAYING && ll.active;
+      this.ui.lastLightBanner.classList.toggle("hidden", !visible);
+      this.ui.lastLightBanner.classList.toggle("urgent", visible && ll.remaining <= 12);
+      if (!visible) {
+        return;
+      }
+      if (this.ui.lastLightTimer) {
+        this.ui.lastLightTimer.textContent = ll.outcomePending === "VICTORY"
+          ? "ALIGNED"
+          : `${ll.remaining.toFixed(1)}s`;
+      }
+      for (const el of this.ui.lastLightReqs) {
+        const key = el.dataset.req;
+        el.classList.toggle("met", Boolean(ll.requirements[key]));
       }
     }
 
@@ -4059,6 +4215,36 @@
       if (this.stateFlash > 0) {
         ctx.fillStyle = `rgba(255, 232, 189, ${this.stateFlash * 0.14})`;
         ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+      }
+
+      // Phase 19: THE LAST LIGHT warning vignette & victory/game-over sequences
+      if (this.lastLight && this.lastLight.active && this.state === GameState.PLAYING) {
+        const ll = this.lastLight;
+        const urgent = ll.remaining <= 12;
+        const pulse = 0.5 + 0.5 * Math.sin(this.ambientClock * (urgent ? 7.5 : 3.2));
+        const edgeAlpha = (urgent ? 0.26 : 0.12) + pulse * (urgent ? 0.18 : 0.08);
+        const vig = ctx.createRadialGradient(
+          LOGICAL_WIDTH / 2,
+          LOGICAL_HEIGHT / 2,
+          LOGICAL_HEIGHT * 0.34,
+          LOGICAL_WIDTH / 2,
+          LOGICAL_HEIGHT / 2,
+          LOGICAL_WIDTH * 0.62
+        );
+        vig.addColorStop(0, "rgba(0, 0, 0, 0)");
+        vig.addColorStop(1, urgent ? `rgba(210, 44, 28, ${edgeAlpha})` : `rgba(225, 112, 42, ${edgeAlpha})`);
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        if (ll.outcomePending === "VICTORY") {
+          const t = clamp(ll.sequenceTimer / 1.35, 0, 1);
+          ctx.fillStyle = `rgba(145, 255, 232, ${t * 0.42})`;
+          ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        } else if (ll.outcomePending === "GAME_OVER") {
+          const t = clamp(ll.sequenceTimer / 1.2, 0, 1);
+          ctx.fillStyle = `rgba(12, 6, 8, ${t * 0.78})`;
+          ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        }
       }
     }
 
