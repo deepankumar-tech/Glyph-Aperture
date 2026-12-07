@@ -5,6 +5,8 @@
   const LOGICAL_WIDTH = 1280;
   const LOGICAL_HEIGHT = 720;
   const TIDE_SYNC_LEVEL = 0.72;
+  const ENVIRONMENT_MIN_SUNLIGHT = 0.62;
+  const ENVIRONMENT_MIN_VISIBILITY = 0.42;
 
   /** Extra horizontal/vertical buffer margin so parallax shifts never expose edges. */
   const PARALLAX_OVERSCAN = 64;
@@ -247,6 +249,7 @@
         hudSharpness: document.getElementById("hud-sharpness"),
         hudWind: document.getElementById("hud-wind"),
         hudTide: document.getElementById("hud-tide"),
+        hudEnvironment: document.getElementById("hud-environment"),
         hudTimer: document.getElementById("hud-timer"),
         hudSunlight: document.getElementById("hud-sunlight"),
         hudSunBar: document.getElementById("hud-sun-bar"),
@@ -295,6 +298,8 @@
       this.waterBasins = this.createWaterBasins();
       this.carvedFloorGlyphs = this.createCarvedFloorGlyphs();
       this.tide = this.createTideState();
+      this.environment = this.createEnvironmentalState();
+      this.environmentHazards = this.createEnvironmentalHazards();
       this.dustMotes = this.createDustMotes(64);
       this.windRibbons = this.createWindRibbons(6);
 
@@ -540,10 +545,11 @@
         intensity: 0.35,
         targetIntensity: 0.35,
         effectiveIntensity: 0.35,
+        shiftIndex: 0,
         shiftTimer: 8.5,
-        gustTimer: 11.0,
-        gustElapsed: 3.2,
-        gustDuration: 3.2,
+        gustTimer: 14,
+        gustElapsed: 4.5,
+        gustDuration: 4.5,
         gustFactor: 0,
         activeCount: 0,
       };
@@ -692,6 +698,7 @@
         node1Configured: false,
         node2Configured: false,
         tideSynchronized: false,
+        environmentReady: false,
         requiredTide: "FLOOD",
         requiredTideLevel: TIDE_SYNC_LEVEL,
         relayActive: false,
@@ -828,6 +835,42 @@
           },
         ],
       };
+    }
+
+    createEnvironmentalState() {
+      return {
+        visibility: 1,
+        visibilityReady: true,
+        sunlightReady: true,
+        ready: false,
+      };
+    }
+
+    createEnvironmentalHazards() {
+      return [
+        {
+          id: "SAND ROLLER NORTH",
+          x: 0,
+          y: 0,
+          radius: 16,
+          orbitX: 218,
+          orbitY: 124,
+          speed: 0.34,
+          phase: 0,
+          rotation: 0,
+        },
+        {
+          id: "SAND ROLLER SOUTH",
+          x: 0,
+          y: 0,
+          radius: 16,
+          orbitX: 218,
+          orbitY: 124,
+          speed: -0.34,
+          phase: Math.PI,
+          rotation: 0,
+        },
+      ];
     }
 
     /** Builds all custom AABB and Circular collision objects for the temple court. */
@@ -1027,7 +1070,19 @@
         ),
       ];
 
-      return { walls, platforms, stairs, obelisks, water, interactions };
+      const environmental = this.environmentHazards.map(
+        (hazard) =>
+          new CircleCollider({
+            id: hazard.id,
+            kind: "environment",
+            x: hazard.x,
+            y: hazard.y,
+            radius: hazard.radius,
+            label: hazard.id,
+          })
+      );
+
+      return { walls, platforms, stairs, obelisks, water, environmental, interactions };
     }
 
     /** Creates recessed carved glyphs etched directly into the temple floor rings. */
@@ -1754,6 +1809,8 @@
       this.glyphPuzzle = this.createGlyphPuzzleState();
       this.desertWind = this.createDesertWindState();
       this.erosion = this.createErosionState();
+      this.environment = this.createEnvironmentalState();
+      this.environmentHazards = this.createEnvironmentalHazards();
       this.tide = this.createTideState();
       for (const sp of this.sandPool.particles) {
         sp.active = false;
@@ -1761,6 +1818,8 @@
       this.sandPool.cursor = 0;
       this.desertWind.activeCount = 0;
       this.colliders = this.buildCollisionWorld();
+      this.updateEnvironmentalHazards();
+      this.updateEnvironmentalReadiness();
       this.updateSunlightHud();
       this.updateSharpnessHud();
       this.updateGlyphPuzzleHud();
@@ -1851,7 +1910,6 @@
         this.elapsedPlayTime += dt;
         this.ui.hudTimer.textContent = formatTime(this.elapsedPlayTime);
         this.updateSunlight(dt);
-        this.updatePlayer(dt);
       } else {
         this.player.animTime += dt;
       }
@@ -1860,7 +1918,14 @@
         ob.pulseBoost = Math.max(0, ob.pulseBoost - dt * 1.4);
       }
 
+      this.updateDesertWind(dt);
+      this.updateErosion(dt);
+      this.updateTide(dt);
+      this.updateEnvironmentalHazards();
+      this.updateEnvironmentalReadiness();
+
       if (this.state === GameState.PLAYING) {
+        this.updatePlayer(dt);
         const activeObelisk = this.getInteractiveObeliskInRange();
         if (activeObelisk) {
           const closing = this.keysDown.has("q");
@@ -1896,9 +1961,6 @@
       }
 
       this.updateLightNetwork(dt);
-      this.updateDesertWind(dt);
-      this.updateErosion(dt);
-      this.updateTide(dt);
       this.updateSilhouetteSystem(dt);
 
       if (this.state === GameState.PLAYING) {
@@ -1954,16 +2016,19 @@
       const wind = this.desertWind;
       wind.shiftTimer -= dt;
       if (wind.shiftTimer <= 0) {
-        wind.targetAngle = Math.random() * Math.PI * 2;
-        wind.targetIntensity = 0.18 + Math.random() * 0.7;
-        wind.shiftTimer = 7 + Math.random() * 8;
+        const angles = [Math.PI / 4, (3 * Math.PI) / 4, (5 * Math.PI) / 4, (7 * Math.PI) / 4];
+        const intensities = [0.52, 0.74, 0.38, 0.62];
+        wind.shiftIndex = (wind.shiftIndex + 1) % angles.length;
+        wind.targetAngle = angles[wind.shiftIndex];
+        wind.targetIntensity = intensities[wind.shiftIndex];
+        wind.shiftTimer += 12;
       }
 
       wind.gustTimer -= dt;
       if (wind.gustTimer <= 0) {
         wind.gustElapsed = 0;
-        wind.gustDuration = 2.4 + Math.random() * 2;
-        wind.gustTimer = 12 + Math.random() * 10;
+        wind.gustDuration = 4.5;
+        wind.gustTimer += 24;
       }
       if (wind.gustElapsed < wind.gustDuration) {
         wind.gustElapsed += dt;
@@ -2182,7 +2247,7 @@
       const tide = this.tide;
       const arrow = tide.state === "FLOOD" ? "↖" : "↘";
       const label = `${arrow} ${tide.state} ${Math.round(tide.level * 100)}% · ${Math.ceil(tide.timer)}s`;
-      const synchronized = this.isTideSynchronized();
+      const synchronized = this.environment ? this.environment.ready : this.isTideSynchronized();
       if (el.textContent !== label) {
         el.textContent = label;
       }
@@ -2193,7 +2258,7 @@
       el.setAttribute(
         "aria-label",
         `${tide.state} tide, level ${Math.round(tide.level * 100)} percent, ${tide.currentDirection} current, ${
-          synchronized ? "aperture synchronized" : "aperture waiting for high flood"
+          synchronized ? "environmental window synchronized" : "aperture waiting for environmental window"
         }, changes in ${Math.ceil(tide.timer)} seconds`
       );
     }
@@ -2203,6 +2268,78 @@
         this.tide.state === this.lightNetwork.requiredTide &&
         this.tide.level >= this.lightNetwork.requiredTideLevel
       );
+    }
+
+    updateEnvironmentalHazards() {
+      const windDriftX = this.desertWind.dirX * this.desertWind.effectiveIntensity * 12;
+      const windDriftY = this.desertWind.dirY * this.desertWind.effectiveIntensity * 8;
+      for (let i = 0; i < this.environmentHazards.length; i += 1) {
+        const hazard = this.environmentHazards[i];
+        const angle = this.elapsedPlayTime * hazard.speed + hazard.phase;
+        hazard.x = COURT_BOUNDS.centerX + Math.cos(angle) * hazard.orbitX + windDriftX;
+        hazard.y = COURT_BOUNDS.centerY + Math.sin(angle) * hazard.orbitY + windDriftY;
+        hazard.rotation = angle * 1.8;
+
+        const collider = this.colliders && this.colliders.environmental[i];
+        if (collider) {
+          collider.x = hazard.x;
+          collider.y = hazard.y;
+        }
+      }
+    }
+
+    updateEnvironmentalReadiness() {
+      const windClarity = clamp(
+        1 - this.desertWind.effectiveIntensity * 0.13 - this.desertWind.gustFactor * 0.22,
+        0.45,
+        1
+      );
+      const sandClarity = 1 - this.erosion.projectionCover * 0.28;
+      this.environment.visibility = clamp(
+        this.sunlight.brightness * windClarity * sandClarity,
+        0,
+        1
+      );
+      this.environment.sunlightReady = this.sunlight.brightness >= ENVIRONMENT_MIN_SUNLIGHT;
+      this.environment.visibilityReady =
+        this.environment.visibility >= ENVIRONMENT_MIN_VISIBILITY;
+      this.environment.ready =
+        this.isTideSynchronized() &&
+        this.environment.sunlightReady &&
+        this.environment.visibilityReady;
+
+      this.updateTideHud();
+      this.updateEnvironmentalHud();
+    }
+
+    updateEnvironmentalHud() {
+      const el = this.ui.hudEnvironment;
+      if (!el) {
+        return;
+      }
+
+      const visibility = Math.round(this.environment.visibility * 100);
+      const clear = this.environment.visibilityReady;
+      const label = `VIS ${visibility}%`;
+      if (el.textContent !== label) {
+        el.textContent = label;
+      }
+      el.classList.toggle("clear", clear);
+      el.classList.toggle("veiled", !clear);
+      const forecast =
+        `Wind shift in ${Math.ceil(this.desertWind.shiftTimer)}s; ` +
+        (this.desertWind.gustFactor > 0.05
+          ? `gust active for ${Math.ceil(this.desertWind.gustDuration - this.desertWind.gustElapsed)}s`
+          : `next gust in ${Math.ceil(this.desertWind.gustTimer)}s`);
+      el.title =
+        `Visibility ${visibility}%. Relay requires flood ≥${Math.round(TIDE_SYNC_LEVEL * 100)}%, ` +
+        `sunlight ≥${Math.round(ENVIRONMENT_MIN_SUNLIGHT * 100)}%, and visibility ≥${Math.round(
+          ENVIRONMENT_MIN_VISIBILITY * 100
+        )}%. ${forecast}.`;
+      const ariaLabel = `Visibility ${visibility} percent, ${clear ? "clear" : "veiled"}. ${forecast}.`;
+      if (el.getAttribute("aria-label") !== ariaLabel) {
+        el.setAttribute("aria-label", ariaLabel);
+      }
     }
 
     /** Moves surface grains and gradually wears stone while gusts briefly veil carvings. */
@@ -2549,7 +2686,8 @@
       const node1Configured = node1.rotation === node1.targetRotation && node1.focus >= node1.requiredFocus;
       const node2Configured = node2.rotation === node2.targetRotation && node2.focus >= node2.requiredFocus;
       const tideSynchronized = this.isTideSynchronized();
-      const node1Aligned = node1Configured && tideSynchronized;
+      const environmentReady = this.environment.ready;
+      const node1Aligned = node1Configured && environmentReady;
       node2.receivingLight = node1Aligned;
       const node2Aligned = node1Aligned && node2Configured;
 
@@ -2558,6 +2696,7 @@
       this.lightNetwork.node1Configured = node1Configured;
       this.lightNetwork.node2Configured = node2Configured;
       this.lightNetwork.tideSynchronized = tideSynchronized;
+      this.lightNetwork.environmentReady = environmentReady;
       this.lightNetwork.relayActive = node1Aligned;
       this.lightNetwork.projectionActive = node1Aligned && node2Aligned;
 
@@ -2577,12 +2716,15 @@
       const focused = iob.focus >= iob.requiredFocus;
       const tideSynchronized = this.isTideSynchronized();
       iob.tideReady = tideSynchronized;
-      iob.activated = Boolean(iob.receivingLight) && dialAligned && focused && tideSynchronized;
+      iob.environmentReady = this.environment.ready;
+      iob.activated = Boolean(iob.receivingLight) && dialAligned && focused && iob.environmentReady;
 
       if (iob.activated) {
         iob.state = "ACTIVE";
       } else if (dialAligned && focused && !tideSynchronized) {
         iob.state = "WAITING TIDE";
+      } else if (dialAligned && focused && !this.environment.ready) {
+        iob.state = "WAITING ENVIRONMENT";
       } else if (dialAligned && focused && !iob.receivingLight) {
         iob.state = "WAITING";
       } else if (dialAligned) {
@@ -2676,24 +2818,44 @@
         node1Configured,
         node2Configured,
         tideSynchronized,
+        environmentReady,
         projectionActive,
         requiredTideLevel,
       } = this.lightNetwork;
       const alignedCount = (node1Aligned ? 1 : 0) + (node2Aligned ? 1 : 0);
-      const tideWarning =
-        this.tide.timer <= 5
-          ? ` <strong class="tide-warning">TIDE SHIFT IN ${Math.ceil(this.tide.timer)}s</strong>`
-          : "";
+      const eventWarnings = [];
+      if (this.tide.timer <= 5) {
+        eventWarnings.push(`TIDE SHIFT IN ${Math.ceil(this.tide.timer)}s`);
+      }
+      if (this.desertWind.gustFactor <= 0.05 && this.desertWind.gustTimer <= 5) {
+        eventWarnings.push(`GUST IN ${Math.ceil(this.desertWind.gustTimer)}s`);
+      }
+      const forecastWarning = eventWarnings.length
+        ? ` <strong class="tide-warning">${eventWarnings.join(" · ")}</strong>`
+        : "";
+      const requirements =
+        `FLOOD ≥${Math.round(requiredTideLevel * 100)}%, ` +
+        `SUNLIGHT ≥${Math.round(ENVIRONMENT_MIN_SUNLIGHT * 100)}%, ` +
+        `VISIBILITY ≥${Math.round(ENVIRONMENT_MIN_VISIBILITY * 100)}%`;
+      const currentConditions =
+        `${this.tide.state} ${Math.round(this.tide.level * 100)}%, ` +
+        `sunlight ${Math.round(this.sunlight.brightness * 100)}%, ` +
+        `visibility ${Math.round(this.environment.visibility * 100)}%`;
 
       if (iob) {
         this.ui.contextBanner.classList.add("in-range");
         this.ui.contextBadge.textContent = `NODE ${iob.nodeIndex} · ${iob.state}`;
         this.ui.contextBadge.classList.toggle("active", iob.activated);
         this.ui.contextBadge.classList.toggle("waiting-tide", iob.state === "WAITING TIDE");
+        this.ui.contextBadge.classList.toggle(
+          "waiting-environment",
+          iob.state === "WAITING ENVIRONMENT"
+        );
 
         let extraHint = "";
-        if (!tideSynchronized) {
-          extraHint = ` · Requires FLOOD ≥${Math.round(requiredTideLevel * 100)}% (now ${Math.round(this.tide.level * 100)}%)`;
+        if (!environmentReady) {
+          extraHint =
+            ` · Needs ${requirements} (now ${currentConditions})`;
         }
         if (iob.nodeIndex === 2 && !node1Configured) {
           extraHint += " · Align Node 1 to 90° first";
@@ -2701,29 +2863,30 @@
         this.ui.contextText.innerHTML =
           `<strong>${iob.name}</strong> · Rot: ${iob.rotation}°/${iob.targetRotation}° · ` +
           `Focus: <strong>${iob.focusPercent}%</strong> (≥75%)${extraHint} · ` +
-          `<kbd>SPACE</kbd> Rotate · <kbd>Q</kbd>/<kbd>E</kbd> Focus${tideWarning}`;
+          `<kbd>SPACE</kbd> Rotate · <kbd>Q</kbd>/<kbd>E</kbd> Focus · <kbd>SHIFT</kbd> Leap${forecastWarning}`;
       } else {
         this.ui.contextBanner.classList.remove("in-range");
         this.ui.contextBadge.classList.remove("waiting-tide");
+        this.ui.contextBadge.classList.remove("waiting-environment");
         this.ui.contextBadge.textContent = projectionActive
           ? "PROJECTION LOCKED"
           : `${alignedCount}/2 NODES LOCKED`;
         this.ui.contextBadge.classList.toggle("active", projectionActive);
         if (projectionActive) {
           this.ui.contextText.innerHTML =
-            `Two-Node Light Network <strong>LOCKED</strong> — both nodes synchronized to the high flood.${tideWarning}`;
-        } else if (node1Configured && node2Configured && !tideSynchronized) {
+            `Two-Node Light Network <strong>LOCKED</strong> — high flood, daylight, and visibility conditions are aligned.${forecastWarning}`;
+        } else if (node1Configured && node2Configured && !environmentReady) {
           this.ui.contextText.innerHTML =
-            `Both aperture nodes are aligned. Hold the configuration until the <strong>FLOOD reaches ${Math.round(requiredTideLevel * 100)}%</strong> to synchronize the projection.${tideWarning}`;
+            `Both apertures are aligned. Projection window: <strong>${requirements}</strong>. Current: ${currentConditions}.${forecastWarning}`;
         } else if (node1Aligned) {
           this.ui.contextText.innerHTML =
-            `<strong>Node 1</strong> relaying in the high flood — align Node 2 to 270° (<kbd>SPACE</kbd>) & Focus ≥75% (<kbd>E</kbd>).${tideWarning}`;
-        } else if (node1Configured && !tideSynchronized) {
+            `<strong>Node 1</strong> relaying — align Node 2 to 270° (<kbd>SPACE</kbd>) & Focus ≥75% (<kbd>E</kbd>) during the environmental window.${forecastWarning}`;
+        } else if (node1Configured && !environmentReady) {
           this.ui.contextText.innerHTML =
-            `Node 1 is aligned. Wait for <strong>FLOOD ≥${Math.round(requiredTideLevel * 100)}%</strong> to relay light, then align Node 2 to 270° and focus ≥75%.${tideWarning}`;
+            `Node 1 is aligned. Wait for <strong>${requirements}</strong> (now ${currentConditions}), then align Node 2 to 270° and focus ≥75%.${forecastWarning}`;
         } else {
           this.ui.contextText.innerHTML =
-            `Align <strong>Node 1 (West)</strong> to 90° & Focus ≥75%, then Node 2 to 270° & Focus ≥75%. Both relays require <strong>FLOOD ≥${Math.round(requiredTideLevel * 100)}%</strong>.${tideWarning}`;
+            `Align Node 1 to 90° and Node 2 to 270° (both Focus ≥75%). Projection requires <strong>${requirements}</strong>; avoid moving sand rollers or leap with <kbd>SHIFT</kbd>.${forecastWarning}`;
         }
       }
     }
@@ -2981,6 +3144,7 @@
         ...this.colliders.walls,
         ...this.colliders.obelisks,
         ...this.colliders.water,
+        ...(p.z < p.groundZ + 22 ? this.colliders.environmental : []),
         ...this.colliders.platforms.filter(
           (plat) =>
             p.z < plat.meta.topZ - 6 && !stairAccessPlatforms.has(plat.meta.platformId)
@@ -3646,6 +3810,10 @@
           sortY: b.y,
           draw: () => this.drawSingleBrazier(ctx, b),
         })),
+        ...this.environmentHazards.map((hazard) => ({
+          sortY: hazard.y,
+          draw: () => this.drawEnvironmentalHazard(ctx, hazard),
+        })),
         {
           sortY: this.player.y,
           draw: () => this.drawPlayer(ctx, palette),
@@ -3656,6 +3824,55 @@
       for (const item of drawables) {
         item.draw();
       }
+    }
+
+    drawEnvironmentalHazard(ctx, hazard) {
+      ctx.save();
+      ctx.translate(hazard.x, hazard.y);
+
+      ctx.fillStyle = "rgba(28, 17, 8, 0.42)";
+      ctx.beginPath();
+      ctx.ellipse(2, 9, hazard.radius * 1.25, hazard.radius * 0.62, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.35 + this.desertWind.effectiveIntensity * 0.25;
+      ctx.strokeStyle = "#d9ad70";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(
+        -this.desertWind.dirX * 13,
+        -this.desertWind.dirY * 7 + 4,
+        hazard.radius * 1.55,
+        hazard.radius * 0.58,
+        this.desertWind.angle,
+        Math.PI * 0.9,
+        Math.PI * 1.92
+      );
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      const stone = ctx.createRadialGradient(-5, -7, 2, 0, 0, hazard.radius);
+      stone.addColorStop(0, "#f1d094");
+      stone.addColorStop(0.52, "#bd8950");
+      stone.addColorStop(1, "#654021");
+      ctx.fillStyle = stone;
+      ctx.strokeStyle = "#472b14";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, hazard.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.rotate(hazard.rotation);
+      ctx.strokeStyle = "rgba(74, 43, 19, 0.72)";
+      ctx.lineWidth = 2;
+      for (let i = -1; i <= 1; i += 1) {
+        ctx.beginPath();
+        ctx.ellipse(i * 7, 0, 4, hazard.radius * 0.82, 0.18 * i, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.restore();
     }
 
     /** Shared sandstone obelisk plinth, tapered shaft, and pyramidion renderer. */
@@ -3756,10 +3973,13 @@
       const apexY = topY - 24;
       const isWarm = ob.state === "TUNING" || ob.state === "ALIGNED";
       const waitingTide = ob.state === "WAITING TIDE";
+      const waitingEnvironment = ob.state === "WAITING ENVIRONMENT";
       const stateColor = ob.activated
         ? "#49e3c6"
         : waitingTide
           ? "#65d5e5"
+          : waitingEnvironment
+            ? "#ffd27c"
           : isWarm
             ? "#f2cb6e"
             : "#c89454";
@@ -3769,8 +3989,10 @@
           ? "rgba(73, 227, 198, 0.58)"
           : waitingTide
             ? "rgba(101, 213, 229, 0.48)"
+            : waitingEnvironment
+              ? "rgba(255, 190, 91, 0.48)"
             : "rgba(242, 203, 110, 0.4)",
-        intensity: ob.activated ? 1.0 : isWarm || waitingTide ? 0.78 : 0.42,
+        intensity: ob.activated ? 1.0 : isWarm || waitingTide || waitingEnvironment ? 0.78 : 0.42,
       };
 
       ctx.save();
@@ -4384,6 +4606,8 @@
           ? "#49e3c6"
           : activeOb.state === "WAITING TIDE"
             ? "#65d5e5"
+            : activeOb.state === "WAITING ENVIRONMENT"
+              ? "#ffd27c"
             : activeOb.state === "ALIGNED" || activeOb.state === "TUNING"
               ? "#f2cb6e"
               : "#dfb87a";
@@ -4408,6 +4632,27 @@
             `LEVEL ${Math.round(this.tide.level * 100)}% / ${Math.round(this.lightNetwork.requiredTideLevel * 100)}% · ${Math.ceil(this.tide.timer)}s`,
             px,
             py + 7
+          );
+        } else if (activeOb.state === "WAITING ENVIRONMENT") {
+          ctx.font = 'bold 10px "Segoe UI", sans-serif';
+          ctx.fillText(`NODE ${activeOb.nodeIndex} · WAITING FOR CLEAR WINDOW`, px, py - 14);
+          ctx.fillStyle = "#f4dfba";
+          ctx.font = 'bold 9px "Segoe UI", sans-serif';
+          ctx.fillText(
+            `SUN ${Math.round(this.sunlight.brightness * 100)}% / 62% · VIS ${Math.round(this.environment.visibility * 100)}% / 42%`,
+            px,
+            py + 5
+          );
+          ctx.fillText(
+            `${this.desertWind.gustFactor > 0.05 ? "GUSTING" : "GUST IN"} ${
+              Math.ceil(
+                this.desertWind.gustFactor > 0.05
+                  ? this.desertWind.gustDuration - this.desertWind.gustElapsed
+                  : this.desertWind.gustTimer
+              )
+            }s · SHIFT ${Math.ceil(this.desertWind.shiftTimer)}s`,
+            px,
+            py + 18
           );
         } else {
           ctx.font = 'bold 10.5px "Segoe UI", sans-serif';
@@ -4564,6 +4809,21 @@
         ctx.fill();
       }
       ctx.globalAlpha = 1;
+
+      const visibilityVeil = 1 - this.environment.visibility;
+      if (visibilityVeil > 0.04) {
+        const veil = ctx.createLinearGradient(
+          LOGICAL_WIDTH * (0.5 - wind.dirX * 0.45),
+          LOGICAL_HEIGHT * (0.5 - wind.dirY * 0.45),
+          LOGICAL_WIDTH * (0.5 + wind.dirX * 0.45),
+          LOGICAL_HEIGHT * (0.5 + wind.dirY * 0.45)
+        );
+        veil.addColorStop(0, "rgba(201, 153, 93, 0)");
+        veil.addColorStop(0.5, `rgba(201, 153, 93, ${visibilityVeil * 0.14})`);
+        veil.addColorStop(1, "rgba(201, 153, 93, 0)");
+        ctx.fillStyle = veil;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+      }
 
       // Subtle atmospheric framing vignette
       const vignette = ctx.createRadialGradient(
@@ -4904,7 +5164,16 @@
         });
       }
 
-      // 6. Interaction Trigger Zones (Circle)
+      // 6. Moving environmental obstacles (Circle)
+      for (const hazard of this.colliders.environmental) {
+        drawCollider(hazard, {
+          stroke: "#ff9f43",
+          fill: "rgba(255, 159, 67, 0.24)",
+          label: hazard.id,
+        });
+      }
+
+      // 7. Interaction Trigger Zones (Circle)
       for (const zone of this.colliders.interactions) {
         const overlapping = this.overlappingZones.has(zone.id);
         drawCollider(zone, {
@@ -4915,7 +5184,7 @@
         });
       }
 
-      // 7. Player Circular Footprint Collider & Velocity Vector
+      // 8. Player Circular Footprint Collider & Velocity Vector
       ctx.strokeStyle = "#ffffff";
       ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
       ctx.lineWidth = 2;

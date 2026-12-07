@@ -29,9 +29,10 @@
         </div>
         <div class="hud-cluster hud-right">
           <span class="hud-label">SUNLIGHT</span>
-          <div class="sun-meter" aria-label="Sunlight Countdown">
+          <div class="sun-meter" aria-label="Sunlight Countdown and Environmental Visibility">
             <span id="hud-sunlight" class="hud-value">01:30</span>
             <div class="sun-track"><div id="hud-sun-bar" class="sun-fill"></div></div>
+            <span id="hud-environment" class="hud-value hud-environment" aria-label="Environmental visibility">CLR 96%</span>
           </div>
           <span class="hud-label hud-sep">ELAPSED</span>
           <span id="hud-timer" class="hud-value">00:00</span>
@@ -84,10 +85,10 @@
         </div>
       </aside>
 
-      <!-- Phase 14 Tide & Aperture Synchronization Controls Bar (subtle bottom bar during PLAYING) -->
-      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 14 Tide Synchronization Controls">
-        <span class="phase-tag">PHASE 14 · TIDE SYNC</span>
-        <span class="phase-hint">[WASD] Move · [Space] Rotate · [Q/E] Focus · [1-4/Click] Activate Glyphs · [C] Colliders</span>
+      <!-- Phase 15 Environmental Challenge Controls Bar (subtle bottom bar during PLAYING) -->
+      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 15 Environmental Challenge Controls">
+        <span class="phase-tag">PHASE 15 · ENVIRONMENT</span>
+        <span class="phase-hint">WASD Move · Space Rotate · Q/E Focus · Shift Leap · 1-4 Glyphs</span>
         <div class="phase-actions">
           <button id="btn-toggle-debug" class="mini-btn" type="button" aria-pressed="false">Colliders</button>
           <button id="btn-preview-victory" class="mini-btn" type="button">Victory</button>
@@ -99,10 +100,10 @@
       <section id="overlay-menu" class="overlay active" role="dialog" aria-labelledby="menu-title">
         <div class="tablet-card">
           <div class="tablet-emblem" aria-hidden="true">◈</div>
-          <p class="tablet-kicker">PHASE XIV · TIDE & APERTURE SYNC</p>
+          <p class="tablet-kicker">PHASE XV · ENVIRONMENTAL CHALLENGES</p>
           <h1 id="menu-title" class="tablet-title">GLYPH APERTURE CONTROL</h1>
           <p class="tablet-subtitle">
-            Reveal glyph paths at ebb, then align both obelisks to 90° and 270° when the flood reaches 72% to synchronize the projection.
+            Reveal glyph paths at ebb, then align both obelisks during a high flood with at least 62% sunlight and 42% visibility. Windblown sand rollers follow predictable tracks; use Shift to leap over them.
           </p>
           <div class="tablet-actions">
             <button id="btn-start" class="stone-btn primary" type="button">ENTER THE COURT</button>
