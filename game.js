@@ -410,7 +410,7 @@
       ];
     }
 
-    /** Creates the two large interactive sandstone obelisks with independent state, radius, rotation, and activation. */
+    /** Creates the two large interactive sandstone obelisks with dial + iris aperture state. */
     createInteractiveObelisks() {
       return [
         {
@@ -426,7 +426,12 @@
           rotation: 0,
           displayRotation: 0,
           targetRotation: 90,
-          state: "DORMANT",
+          apertureOpen: 0.25,
+          displayOpen: 0.25,
+          openingPercent: 25,
+          irisRotation: 0,
+          displayIrisRotation: 0,
+          state: "TUNING",
           activated: false,
           phase: 1.5,
           pulseBoost: 0,
@@ -444,7 +449,12 @@
           rotation: 0,
           displayRotation: 0,
           targetRotation: 270,
-          state: "DORMANT",
+          apertureOpen: 0.25,
+          displayOpen: 0.25,
+          openingPercent: 25,
+          irisRotation: 0,
+          displayIrisRotation: 0,
+          state: "TUNING",
           activated: false,
           phase: 3.4,
           pulseBoost: 0,
@@ -1361,7 +1371,14 @@
             }
           } else if (key === "shift" && !event.repeat) {
             this.tryPlayerLeap();
-          } else if ((key === "e" || key === "f") && !event.repeat) {
+          } else if ((key === "q" || key === "e") && !event.repeat) {
+            const activeObelisk = this.getInteractiveObeliskInRange();
+            if (activeObelisk) {
+              this.adjustObeliskIris(activeObelisk, key === "e" ? 0.08 : -0.08, key === "e" ? 16 : -16);
+            } else if (key === "e") {
+              this.triggerPlayerInteraction();
+            }
+          } else if (key === "f" && !event.repeat) {
             this.triggerPlayerInteraction();
           } else if ((key === "c" || key === "f3") && !event.repeat) {
             event.preventDefault();
@@ -1526,15 +1543,38 @@
       for (const ob of this.obelisks) {
         ob.pulseBoost = Math.max(0, ob.pulseBoost - dt * 1.4);
       }
+
+      if (this.state === GameState.PLAYING) {
+        const activeObelisk = this.getInteractiveObeliskInRange();
+        if (activeObelisk) {
+          const closing = this.keysDown.has("q");
+          const opening = this.keysDown.has("e");
+          if (closing !== opening) {
+            const dir = opening ? 1 : -1;
+            this.adjustObeliskIris(activeObelisk, dir * 0.65 * dt, dir * 150 * dt);
+          }
+        }
+      }
+
       for (const iob of this.interactiveObelisks) {
         iob.pulseBoost = Math.max(0, iob.pulseBoost - dt * 1.35);
         // Shortest-angle smooth interpolation for obelisk dial rotation
-        let diff = ((iob.rotation - iob.displayRotation + 540) % 360) - 180;
+        const diff = ((iob.rotation - iob.displayRotation + 540) % 360) - 180;
         if (Math.abs(diff) < 0.25) {
           iob.displayRotation = iob.rotation;
         } else {
           iob.displayRotation = (iob.displayRotation + diff * (1 - Math.exp(-10 * dt)) + 360) % 360;
         }
+
+        // Smooth iris shutter blade opening & rotation interpolation
+        const irisLerp = 1 - Math.exp(-12 * dt);
+        iob.displayOpen += (iob.apertureOpen - iob.displayOpen) * irisLerp;
+        if (Math.abs(iob.apertureOpen - iob.displayOpen) < 0.001) {
+          iob.displayOpen = iob.apertureOpen;
+        }
+        iob.displayIrisRotation += (iob.irisRotation - iob.displayIrisRotation) * irisLerp;
+        iob.openingPercent = this.calculateOpeningPercentage(iob);
+        this.refreshObeliskStatus(iob);
       }
 
       if (this.state === GameState.PLAYING) {
@@ -1622,11 +1662,53 @@
       return closest;
     }
 
+    /** Calculates the rounded iris aperture opening percentage (0..100) for an obelisk. */
+    calculateOpeningPercentage(iob) {
+      return Math.round(clamp(iob.displayOpen, 0, 1) * 100);
+    }
+
+    /** Recomputes an obelisk's activation status and state from its dial and iris opening. */
+    refreshObeliskStatus(iob) {
+      const dialAligned = iob.rotation === iob.targetRotation;
+      const irisOpenEnough = iob.apertureOpen >= 0.75;
+      iob.activated = dialAligned && irisOpenEnough;
+      if (iob.activated) {
+        iob.state = "ACTIVE";
+      } else if (dialAligned) {
+        iob.state = "ALIGNED";
+      } else if (iob.rotation === 0 && iob.apertureOpen <= 0.02) {
+        iob.state = "DORMANT";
+      } else {
+        iob.state = "TUNING";
+      }
+    }
+
+    /** Rotates the iris shutter blades and adjusts aperture openness via Q (close) and E (open). */
+    adjustObeliskIris(iob, openDelta, rotDeltaDeg) {
+      iob.apertureOpen = clamp(iob.apertureOpen + openDelta, 0, 1);
+      iob.irisRotation += rotDeltaDeg;
+      iob.pulseBoost = Math.max(iob.pulseBoost, 0.35);
+      this.refreshObeliskStatus(iob);
+
+      const p = this.player;
+      p.interactTimer = Math.max(p.interactTimer, 0.22);
+      p.animState = "interaction";
+      const dx = iob.x - p.x;
+      const dy = iob.y - p.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1) {
+        p.facingX = dx / dist;
+        p.facingY = dy / dist;
+        if (Math.abs(p.facingX) > 0.15) {
+          p.facingDir = p.facingX >= 0 ? 1 : -1;
+        }
+      }
+    }
+
     /** Rotates an interactive obelisk mechanism (+90°), updating its state and activation status. */
     interactWithObelisk(iob) {
       iob.rotation = (iob.rotation + 90) % 360;
-      iob.activated = iob.rotation === iob.targetRotation;
-      iob.state = iob.activated ? "ACTIVE" : iob.rotation === 0 ? "DORMANT" : "TUNING";
+      this.refreshObeliskStatus(iob);
       iob.pulseBoost = 1.0;
 
       const p = this.player;
@@ -1677,25 +1759,28 @@
     updateContextualBanner() {
       const iob = this.getInteractiveObeliskInRange();
       const activeCount = this.interactiveObelisks.filter((item) => item.activated).length;
+      const avgOpen = Math.round(
+        this.interactiveObelisks.reduce((sum, item) => sum + item.openingPercent, 0) /
+          this.interactiveObelisks.length
+      );
 
       if (iob) {
         this.ui.contextBanner.classList.add("in-range");
-        this.ui.contextBadge.textContent = iob.state;
+        this.ui.contextBadge.textContent = `${iob.state} · ${iob.openingPercent}%`;
         this.ui.contextBadge.classList.toggle("active", iob.activated);
-        const actionVerb = iob.activated ? "cycle mechanism" : "rotate +90°";
         this.ui.contextText.innerHTML =
-          `<strong>${iob.name}</strong> · Rot: ${iob.rotation}° (Target ${iob.targetRotation}°) · ` +
-          `Status: <strong>${iob.activated ? "ACTIVATED" : "INACTIVE"}</strong> · Press <kbd>SPACE</kbd> to ${actionVerb}`;
+          `<strong>${iob.name}</strong> · Dial: ${iob.rotation}°/${iob.targetRotation}° · ` +
+          `Iris: <strong>${iob.openingPercent}%</strong> · <kbd>SPACE</kbd> Rotate Dial · <kbd>Q</kbd>/<kbd>E</kbd> Close/Open Iris`;
       } else {
         this.ui.contextBanner.classList.remove("in-range");
-        this.ui.contextBadge.textContent = `${activeCount}/2 ACTIVE`;
+        this.ui.contextBadge.textContent = `${activeCount}/2 ACTIVE · ${avgOpen}%`;
         this.ui.contextBadge.classList.toggle("active", activeCount === 2);
         if (activeCount === 2) {
           this.ui.contextText.innerHTML =
-            "Both interactive obelisks are <strong>ACTIVE</strong> — central Aperture Seal resonating at full power.";
+            "Both obelisks <strong>ACTIVE</strong> — Aperture iris blades harmonized at full resonance.";
         } else {
           this.ui.contextText.innerHTML =
-            "Approach the <strong>West</strong> or <strong>East</strong> Interactive Obelisk and press <kbd>SPACE</kbd> to align its mechanism.";
+            "Approach <strong>West</strong> or <strong>East</strong> Obelisk: <kbd>SPACE</kbd> rotates dial, <kbd>Q</kbd>/<kbd>E</kbd> closes & opens iris blades.";
         }
       }
     }
@@ -2141,8 +2226,9 @@
 
         // Harmonic energy channel linking each interactive obelisk to the central aperture
         ctx.save();
-        ctx.strokeStyle = iob.activated ? "#49e3c6" : iob.state === "TUNING" ? "#f0c87e" : palette.core;
-        ctx.globalAlpha = iob.activated ? 0.65 + 0.25 * pulse : iob.state === "TUNING" ? 0.28 : 0.14;
+        const isWarm = iob.state === "TUNING" || iob.state === "ALIGNED";
+        ctx.strokeStyle = iob.activated ? "#49e3c6" : isWarm ? "#f0c87e" : palette.core;
+        ctx.globalAlpha = iob.activated ? 0.65 + 0.25 * pulse : isWarm ? 0.28 + iob.displayOpen * 0.2 : 0.14;
         ctx.lineWidth = iob.activated ? 4 : 2;
         if (iob.activated) {
           ctx.shadowColor = "#49e3c6";
@@ -2470,15 +2556,16 @@
       ctx.stroke();
     }
 
-    /** Renders one of the two large interactive sandstone obelisks with dial rotation and state glow. */
+    /** Renders one of the two large interactive sandstone obelisks with dial + iris blades. */
     drawSingleInteractiveObelisk(ctx, ob, palette) {
       const topY = ob.y - ob.height;
       const apexY = topY - 24;
-      const stateColor = ob.activated ? "#49e3c6" : ob.state === "TUNING" ? "#f2cb6e" : "#c89454";
+      const isWarm = ob.state === "TUNING" || ob.state === "ALIGNED";
+      const stateColor = ob.activated ? "#49e3c6" : isWarm ? "#f2cb6e" : "#c89454";
       const statePalette = {
         core: stateColor,
         glow: ob.activated ? "rgba(73, 227, 198, 0.58)" : "rgba(242, 203, 110, 0.4)",
-        intensity: ob.activated ? 1.0 : ob.state === "TUNING" ? 0.78 : 0.42,
+        intensity: ob.activated ? 1.0 : isWarm ? 0.78 : 0.42,
       };
 
       ctx.save();
@@ -2520,8 +2607,8 @@
       ctx.restore();
 
       // Obelisk body & pyramidion
-      const capLeft = ob.activated ? "#7cfbe3" : ob.state === "TUNING" ? "#f9dc8e" : "#eac488";
-      const capRight = ob.activated ? "#2ea892" : ob.state === "TUNING" ? "#b98d3c" : "#8d6334";
+      const capLeft = ob.activated ? "#7cfbe3" : isWarm ? "#f9dc8e" : "#eac488";
+      const capRight = ob.activated ? "#2ea892" : isWarm ? "#b98d3c" : "#8d6334";
       this.drawObeliskStructure(ctx, ob, capLeft, capRight);
 
       // Activation crown aura at apex when ACTIVE or pulsing
@@ -2538,18 +2625,35 @@
         ctx.globalAlpha = 1;
       }
 
-      // Carved primary glyph + directional rotation chevron on the shaft
+      // Carved primary glyph above the iris aperture housing
       const pulse = 0.68 + 0.32 * Math.sin(this.ambientClock * 2.5 + ob.phase) + ob.pulseBoost * 0.65;
-      this.drawCarvedGlyphSymbol(ctx, ob.x - 6, topY + 42, 11, ob.glyphType, statePalette, pulse);
-      this.drawCarvedGlyphSymbol(ctx, ob.x - 6, topY + 84, 9.5, "triad", statePalette, pulse);
+      this.drawCarvedGlyphSymbol(ctx, ob.x - 3, topY + 32, 9.5, ob.glyphType, statePalette, pulse);
+
+      // Rotating Iris Shutter Blade Mechanism embedded inside the obelisk shaft
+      this.drawIrisAperture(ctx, ob.x - 2, topY + 80, 21.5, ob, stateColor);
+
+      // Live opening percentage readout pill below the iris housing
+      ctx.save();
+      ctx.fillStyle = "rgba(22, 14, 8, 0.85)";
+      ctx.strokeStyle = stateColor;
+      ctx.lineWidth = 1.2;
+      drawRoundedRect(ctx, ob.x - 20, topY + 107, 36, 15, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#f4dfba";
+      ctx.font = 'bold 9.5px "Segoe UI", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`${ob.openingPercent}%`, ob.x - 2, topY + 115);
+      ctx.restore();
 
       // Rotating dial medallion inlaid on lower obelisk face
       ctx.save();
-      ctx.translate(ob.x - 6, topY + 126);
+      ctx.translate(ob.x - 2, topY + 144);
       ctx.strokeStyle = "#3a220e";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(0, 0, 12, 0, Math.PI * 2);
+      ctx.arc(0, 0, 11, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.rotate((ob.displayRotation * Math.PI) / 180);
@@ -2557,11 +2661,130 @@
       ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.moveTo(0, 5);
-      ctx.lineTo(0, -10);
-      ctx.moveTo(-4, -5);
-      ctx.lineTo(0, -10);
-      ctx.lineTo(4, -5);
+      ctx.lineTo(0, -9);
+      ctx.moveTo(-4, -4);
+      ctx.lineTo(0, -9);
+      ctx.lineTo(4, -4);
       ctx.stroke();
+      ctx.restore();
+
+      ctx.restore();
+    }
+
+    /**
+     * Renders 8 independently articulated procedural iris shutter blades inside an obelisk,
+     * smoothly rotating and opening/closing according to displayOpen and displayIrisRotation.
+     */
+    drawIrisAperture(ctx, cx, cy, housingRadius, ob, stateColor) {
+      const openness = clamp(ob.displayOpen, 0, 1);
+      const bladeCount = 8;
+      const pivotRadius = housingRadius - 2;
+      const housingSpinRad = (ob.displayIrisRotation * Math.PI) / 180;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      // Recessed dark aperture pit
+      const pitGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, housingRadius);
+      pitGrad.addColorStop(0, "#120c07");
+      pitGrad.addColorStop(1, "#2a1b0e");
+      ctx.fillStyle = pitGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, housingRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Radiant energy core revealed proportionally as the iris blades open
+      const coreRadius = 3 + openness * (housingRadius - 4);
+      const coreGlow = ctx.createRadialGradient(0, 0, 1, 0, 0, coreRadius + 4);
+      coreGlow.addColorStop(0, "#ffffff");
+      coreGlow.addColorStop(0.35, stateColor);
+      coreGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.globalAlpha = 0.12 + openness * 0.88;
+      ctx.fillStyle = coreGlow;
+      ctx.beginPath();
+      ctx.arc(0, 0, coreRadius + 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // Clip articulated blades cleanly within the circular iris bezel
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, housingRadius - 1, 0, Math.PI * 2);
+      ctx.clip();
+
+      // Each blade pivots independently around its rim pin as openness changes (0..1)
+      const bladeSwing = 0.04 + openness * 1.1;
+
+      for (let i = 0; i < bladeCount; i += 1) {
+        const pinAngle = housingSpinRad + (i * Math.PI * 2) / bladeCount;
+
+        ctx.save();
+        ctx.rotate(pinAngle);
+        ctx.translate(pivotRadius, 0);
+        ctx.rotate(bladeSwing);
+
+        // Procedural curved metallic-bronze shutter blade
+        const bladeGrad = ctx.createLinearGradient(2, -10, -22, 4);
+        bladeGrad.addColorStop(0, "#9c703d");
+        bladeGrad.addColorStop(0.55, "#6b4722");
+        bladeGrad.addColorStop(1, "#3b2511");
+        ctx.fillStyle = bladeGrad;
+        ctx.strokeStyle = "#1c1006";
+        ctx.lineWidth = 1.25;
+
+        ctx.beginPath();
+        ctx.moveTo(2, -4.5);
+        ctx.quadraticCurveTo(-10, -12.5, -22.5, -0.8);
+        ctx.lineTo(-20.5, 3.6);
+        ctx.quadraticCurveTo(-8.5, 2.2, 2, 4.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Sunlit/glowing inner leading edge on each shutter blade
+        ctx.strokeStyle = openness > 0.15 ? stateColor : "rgba(244, 212, 156, 0.45)";
+        ctx.globalAlpha = 0.45 + openness * 0.4;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(-20.5, 3.2);
+        ctx.quadraticCurveTo(-8.5, 1.8, 0, 3.8);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+
+        // Mechanical pivot rivet pin
+        ctx.fillStyle = "#e7c17a";
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // Engraved bronze outer iris bezel ring with 8 rotating notches
+      ctx.strokeStyle = "#b58549";
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, housingRadius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#2b1909";
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(0, 0, housingRadius + 1.6, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.save();
+      ctx.rotate(housingSpinRad);
+      ctx.strokeStyle = stateColor;
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < bladeCount; i += 1) {
+        const a = (i * Math.PI * 2) / bladeCount;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (housingRadius - 2), Math.sin(a) * (housingRadius - 2));
+        ctx.lineTo(Math.cos(a) * (housingRadius + 2), Math.sin(a) * (housingRadius + 2));
+        ctx.stroke();
+      }
       ctx.restore();
 
       ctx.restore();
@@ -2844,15 +3067,19 @@
       const bob = Math.sin(this.ambientClock * 4.2) * 3;
 
       if (activeOb) {
-        const px = clamp(activeOb.x, 140, LOGICAL_WIDTH - 140);
-        const py = Math.max(96, activeOb.y - activeOb.height - 56 + bob);
-        const accent = activeOb.activated ? "#49e3c6" : activeOb.state === "TUNING" ? "#f2cb6e" : "#dfb87a";
+        const px = clamp(activeOb.x, 154, LOGICAL_WIDTH - 154);
+        const py = Math.max(104, activeOb.y - activeOb.height - 62 + bob);
+        const accent = activeOb.activated
+          ? "#49e3c6"
+          : activeOb.state === "ALIGNED" || activeOb.state === "TUNING"
+            ? "#f2cb6e"
+            : "#dfb87a";
 
         ctx.save();
         ctx.fillStyle = "rgba(18, 12, 8, 0.92)";
         ctx.strokeStyle = accent;
         ctx.lineWidth = 1.8;
-        drawRoundedRect(ctx, px - 104, py - 24, 208, 48, 7);
+        drawRoundedRect(ctx, px - 126, py - 30, 252, 60, 7);
         ctx.fill();
         ctx.stroke();
 
@@ -2861,14 +3088,14 @@
         ctx.fillStyle = accent;
         ctx.font = 'bold 10.5px "Segoe UI", sans-serif';
         ctx.fillText(
-          `${activeOb.state} · ROT ${activeOb.rotation}° / ${activeOb.targetRotation}°`,
+          `${activeOb.state} · DIAL ${activeOb.rotation}°/${activeOb.targetRotation}° · IRIS ${activeOb.openingPercent}%`,
           px,
-          py - 10
+          py - 14
         );
 
         ctx.fillStyle = "#f4dfba";
-        ctx.font = 'bold 11.5px "Segoe UI", sans-serif';
-        ctx.fillText("[SPACE] Rotate Mechanism (+90°)", px, py + 10);
+        ctx.font = 'bold 11px "Segoe UI", sans-serif';
+        ctx.fillText("[Q] Close Iris · [E] Open Iris · [SPACE] Dial", px, py + 7);
         ctx.restore();
         return;
       }
