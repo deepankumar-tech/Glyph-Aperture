@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Glyph Aperture Control</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main id="game-shell" aria-label="Glyph Aperture Control Game Viewport">
+    <div id="stage-frame">
+      <canvas id="game-canvas" width="1280" height="720"></canvas>
+
+      <!-- Top HUD (visible during active states) -->
+      <header id="hud" class="hud hidden" aria-live="polite">
+        <div class="hud-cluster">
+          <span class="hud-label">CHAMBER</span>
+          <span class="hud-value">SUNKEN MONOLITH COURT</span>
+        </div>
+        <div class="hud-cluster hud-center">
+          <span class="hud-label">STATE</span>
+          <span id="hud-state-badge" class="hud-badge">PLAYING</span>
+        </div>
+        <div class="hud-cluster hud-right">
+          <span class="hud-label">ELAPSED</span>
+          <span id="hud-timer" class="hud-value">00:00</span>
+          <button id="btn-pause-hud" class="hud-btn" type="button" title="Pause (P / Esc)">
+            PAUSE
+          </button>
+        </div>
+      </header>
+
+      <!-- Phase 1 Foundation State Switcher (subtle bottom bar during PLAYING) -->
+      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 1 State Preview Controls">
+        <span class="phase-tag">PHASE 1 FOUNDATION</span>
+        <span class="phase-hint">Keys: [P / Esc] Pause · [V] Victory · [G] Game Over · [R] Reset</span>
+        <div class="phase-actions">
+          <button id="btn-preview-victory" class="mini-btn" type="button">Victory</button>
+          <button id="btn-preview-gameover" class="mini-btn" type="button">Game Over</button>
+        </div>
+      </aside>
+
+      <!-- MENU Overlay -->
+      <section id="overlay-menu" class="overlay active" role="dialog" aria-labelledby="menu-title">
+        <div class="tablet-card">
+          <div class="tablet-emblem" aria-hidden="true">◈</div>
+          <p class="tablet-kicker">PHASE I · SANCTUM FOUNDATION</p>
+          <h1 id="menu-title" class="tablet-title">GLYPH APERTURE CONTROL</h1>
+          <p class="tablet-subtitle">
+            Ancient Sandstone Monolith Court initialized. Step into the sun-bleached arena and awaken the central aperture seal.
+          </p>
+          <div class="tablet-actions">
+            <button id="btn-start" class="stone-btn primary" type="button">ENTER THE COURT</button>
+          </div>
+          <p class="tablet-controls">Press <kbd>Enter</kbd> or <kbd>Space</kbd> to begin</p>
+        </div>
+      </section>
+
+      <!-- PAUSED Overlay -->
+      <section id="overlay-paused" class="overlay" role="dialog" aria-labelledby="paused-title" aria-hidden="true">
+        <div class="tablet-card compact">
+          <p class="tablet-kicker">TIME SUSPENDED</p>
+          <h2 id="paused-title" class="tablet-title">PAUSED</h2>
+          <p class="tablet-subtitle">The court monoliths hold their resonance.</p>
+          <div class="tablet-actions">
+            <button id="btn-resume" class="stone-btn primary" type="button">RESUME</button>
+            <button id="btn-restart-paused" class="stone-btn" type="button">RESTART</button>
+            <button id="btn-menu-paused" class="stone-btn ghost" type="button">MAIN MENU</button>
+          </div>
+          <p class="tablet-controls">Press <kbd>P</kbd> or <kbd>Esc</kbd> to resume</p>
+        </div>
+      </section>
+
+      <!-- VICTORY Overlay -->
+      <section id="overlay-victory" class="overlay" role="dialog" aria-labelledby="victory-title" aria-hidden="true">
+        <div class="tablet-card victory">
+          <div class="tablet-emblem glyph-teal" aria-hidden="true">✦</div>
+          <p class="tablet-kicker">HARMONIC ALIGNMENT COMPLETE</p>
+          <h2 id="victory-title" class="tablet-title">VICTORY</h2>
+          <p class="tablet-subtitle">
+            The sandstone monoliths resonate in unison. The aperture seal stands open.
+          </p>
+          <p class="tablet-stat">Court Time: <strong id="victory-time">00:00</strong></p>
+          <div class="tablet-actions">
+            <button id="btn-play-again-victory" class="stone-btn primary" type="button">PLAY AGAIN</button>
+            <button id="btn-menu-victory" class="stone-btn ghost" type="button">MAIN MENU</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- GAME-OVER Overlay -->
+      <section id="overlay-gameover" class="overlay" role="dialog" aria-labelledby="gameover-title" aria-hidden="true">
+        <div class="tablet-card gameover">
+          <div class="tablet-emblem glyph-ember" aria-hidden="true">❖</div>
+          <p class="tablet-kicker">APERTURE SEAL COLLAPSED</p>
+          <h2 id="gameover-title" class="tablet-title">GAME OVER</h2>
+          <p class="tablet-subtitle">
+            The monolith glyphs have dimmed beneath drifting desert sands.
+          </p>
+          <p class="tablet-stat">Court Time: <strong id="gameover-time">00:00</strong></p>
+          <div class="tablet-actions">
+            <button id="btn-retry-gameover" class="stone-btn primary" type="button">TRY AGAIN</button>
+            <button id="btn-menu-gameover" class="stone-btn ghost" type="button">MAIN MENU</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="game.js"></script>
+</body>
+</html>
