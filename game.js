@@ -4,6 +4,7 @@
   /** Logical 16:9 single-screen camera resolution. */
   const LOGICAL_WIDTH = 1280;
   const LOGICAL_HEIGHT = 720;
+  const TIDE_SYNC_LEVEL = 0.72;
 
   /** Extra horizontal/vertical buffer margin so parallax shifts never expose edges. */
   const PARALLAX_OVERSCAN = 64;
@@ -688,6 +689,11 @@
         sunOrigin: { x: 108, y: 78 },
         node1Aligned: false,
         node2Aligned: false,
+        node1Configured: false,
+        node2Configured: false,
+        tideSynchronized: false,
+        requiredTide: "FLOOD",
+        requiredTideLevel: TIDE_SYNC_LEVEL,
         relayActive: false,
         projectionActive: false,
         chargeProgress: 0,
@@ -2176,11 +2182,27 @@
       const tide = this.tide;
       const arrow = tide.state === "FLOOD" ? "↖" : "↘";
       const label = `${arrow} ${tide.state} ${Math.round(tide.level * 100)}% · ${Math.ceil(tide.timer)}s`;
+      const synchronized = this.isTideSynchronized();
       if (el.textContent !== label) {
         el.textContent = label;
       }
       el.title = `${tide.currentDirection} current · ${tide.state.toLowerCase()} tide · ${Math.ceil(tide.timer)} seconds until change`;
       el.classList.toggle("flood", tide.state === "FLOOD");
+      el.classList.toggle("synced", synchronized);
+      el.classList.toggle("warning", tide.timer <= 5);
+      el.setAttribute(
+        "aria-label",
+        `${tide.state} tide, level ${Math.round(tide.level * 100)} percent, ${tide.currentDirection} current, ${
+          synchronized ? "aperture synchronized" : "aperture waiting for high flood"
+        }, changes in ${Math.ceil(tide.timer)} seconds`
+      );
+    }
+
+    isTideSynchronized() {
+      return (
+        this.tide.state === this.lightNetwork.requiredTide &&
+        this.tide.level >= this.lightNetwork.requiredTideLevel
+      );
     }
 
     /** Moves surface grains and gradually wears stone while gusts briefly veil carvings. */
@@ -2524,12 +2546,18 @@
       }
 
       node1.receivingLight = true;
-      const node1Aligned = node1.rotation === node1.targetRotation && node1.focus >= node1.requiredFocus;
+      const node1Configured = node1.rotation === node1.targetRotation && node1.focus >= node1.requiredFocus;
+      const node2Configured = node2.rotation === node2.targetRotation && node2.focus >= node2.requiredFocus;
+      const tideSynchronized = this.isTideSynchronized();
+      const node1Aligned = node1Configured && tideSynchronized;
       node2.receivingLight = node1Aligned;
-      const node2Aligned = node1Aligned && node2.rotation === node2.targetRotation && node2.focus >= node2.requiredFocus;
+      const node2Aligned = node1Aligned && node2Configured;
 
       this.lightNetwork.node1Aligned = node1Aligned;
       this.lightNetwork.node2Aligned = node2Aligned;
+      this.lightNetwork.node1Configured = node1Configured;
+      this.lightNetwork.node2Configured = node2Configured;
+      this.lightNetwork.tideSynchronized = tideSynchronized;
       this.lightNetwork.relayActive = node1Aligned;
       this.lightNetwork.projectionActive = node1Aligned && node2Aligned;
 
@@ -2547,10 +2575,14 @@
     refreshObeliskStatus(iob) {
       const dialAligned = iob.rotation === iob.targetRotation;
       const focused = iob.focus >= iob.requiredFocus;
-      iob.activated = Boolean(iob.receivingLight) && dialAligned && focused;
+      const tideSynchronized = this.isTideSynchronized();
+      iob.tideReady = tideSynchronized;
+      iob.activated = Boolean(iob.receivingLight) && dialAligned && focused && tideSynchronized;
 
       if (iob.activated) {
         iob.state = "ACTIVE";
+      } else if (dialAligned && focused && !tideSynchronized) {
+        iob.state = "WAITING TIDE";
       } else if (dialAligned && focused && !iob.receivingLight) {
         iob.state = "WAITING";
       } else if (dialAligned) {
@@ -2638,37 +2670,60 @@
     /** Updates the top contextual instruction banner based on Two-Node Light Network status. */
     updateContextualBanner() {
       const iob = this.getInteractiveObeliskInRange();
-      const { node1Aligned, node2Aligned, projectionActive } = this.lightNetwork;
+      const {
+        node1Aligned,
+        node2Aligned,
+        node1Configured,
+        node2Configured,
+        tideSynchronized,
+        projectionActive,
+        requiredTideLevel,
+      } = this.lightNetwork;
       const alignedCount = (node1Aligned ? 1 : 0) + (node2Aligned ? 1 : 0);
+      const tideWarning =
+        this.tide.timer <= 5
+          ? ` <strong class="tide-warning">TIDE SHIFT IN ${Math.ceil(this.tide.timer)}s</strong>`
+          : "";
 
       if (iob) {
         this.ui.contextBanner.classList.add("in-range");
         this.ui.contextBadge.textContent = `NODE ${iob.nodeIndex} · ${iob.state}`;
         this.ui.contextBadge.classList.toggle("active", iob.activated);
+        this.ui.contextBadge.classList.toggle("waiting-tide", iob.state === "WAITING TIDE");
 
-        const extraHint =
-          iob.nodeIndex === 2 && !iob.receivingLight
-            ? " (Needs Node 1 relay at 90°)"
-            : "";
+        let extraHint = "";
+        if (!tideSynchronized) {
+          extraHint = ` · Requires FLOOD ≥${Math.round(requiredTideLevel * 100)}% (now ${Math.round(this.tide.level * 100)}%)`;
+        }
+        if (iob.nodeIndex === 2 && !node1Configured) {
+          extraHint += " · Align Node 1 to 90° first";
+        }
         this.ui.contextText.innerHTML =
           `<strong>${iob.name}</strong> · Rot: ${iob.rotation}°/${iob.targetRotation}° · ` +
           `Focus: <strong>${iob.focusPercent}%</strong> (≥75%)${extraHint} · ` +
-          `<kbd>SPACE</kbd> Rotate · <kbd>Q</kbd>/<kbd>E</kbd> Focus`;
+          `<kbd>SPACE</kbd> Rotate · <kbd>Q</kbd>/<kbd>E</kbd> Focus${tideWarning}`;
       } else {
         this.ui.contextBanner.classList.remove("in-range");
+        this.ui.contextBadge.classList.remove("waiting-tide");
         this.ui.contextBadge.textContent = projectionActive
           ? "PROJECTION LOCKED"
           : `${alignedCount}/2 NODES LOCKED`;
         this.ui.contextBadge.classList.toggle("active", projectionActive);
         if (projectionActive) {
           this.ui.contextText.innerHTML =
-            "Two-Node Light Network <strong>LOCKED</strong> — Sunlight relayed through Node 1 & Node 2 into the Central Projection Screen.";
+            `Two-Node Light Network <strong>LOCKED</strong> — both nodes synchronized to the high flood.${tideWarning}`;
+        } else if (node1Configured && node2Configured && !tideSynchronized) {
+          this.ui.contextText.innerHTML =
+            `Both aperture nodes are aligned. Hold the configuration until the <strong>FLOOD reaches ${Math.round(requiredTideLevel * 100)}%</strong> to synchronize the projection.${tideWarning}`;
         } else if (node1Aligned) {
           this.ui.contextText.innerHTML =
-            "<strong>Node 1</strong> relaying sunlight to <strong>Node 2</strong> — align Node 2 to 270° (<kbd>SPACE</kbd>) & Focus ≥75% (<kbd>E</kbd>) toward the Central Screen.";
+            `<strong>Node 1</strong> relaying in the high flood — align Node 2 to 270° (<kbd>SPACE</kbd>) & Focus ≥75% (<kbd>E</kbd>).${tideWarning}`;
+        } else if (node1Configured && !tideSynchronized) {
+          this.ui.contextText.innerHTML =
+            `Node 1 is aligned. Wait for <strong>FLOOD ≥${Math.round(requiredTideLevel * 100)}%</strong> to relay light, then align Node 2 to 270° and focus ≥75%.${tideWarning}`;
         } else {
           this.ui.contextText.innerHTML =
-            "Align <strong>Node 1 (West)</strong> to 90° & Focus ≥75% to relay sunlight to <strong>Node 2 (East)</strong>.";
+            `Align <strong>Node 1 (West)</strong> to 90° & Focus ≥75%, then Node 2 to 270° & Focus ≥75%. Both relays require <strong>FLOOD ≥${Math.round(requiredTideLevel * 100)}%</strong>.${tideWarning}`;
         }
       }
     }
@@ -3700,11 +3755,22 @@
       const topY = ob.y - ob.height;
       const apexY = topY - 24;
       const isWarm = ob.state === "TUNING" || ob.state === "ALIGNED";
-      const stateColor = ob.activated ? "#49e3c6" : isWarm ? "#f2cb6e" : "#c89454";
+      const waitingTide = ob.state === "WAITING TIDE";
+      const stateColor = ob.activated
+        ? "#49e3c6"
+        : waitingTide
+          ? "#65d5e5"
+          : isWarm
+            ? "#f2cb6e"
+            : "#c89454";
       const statePalette = {
         core: stateColor,
-        glow: ob.activated ? "rgba(73, 227, 198, 0.58)" : "rgba(242, 203, 110, 0.4)",
-        intensity: ob.activated ? 1.0 : isWarm ? 0.78 : 0.42,
+        glow: ob.activated
+          ? "rgba(73, 227, 198, 0.58)"
+          : waitingTide
+            ? "rgba(101, 213, 229, 0.48)"
+            : "rgba(242, 203, 110, 0.4)",
+        intensity: ob.activated ? 1.0 : isWarm || waitingTide ? 0.78 : 0.42,
       };
 
       ctx.save();
@@ -3746,8 +3812,8 @@
       ctx.restore();
 
       // Obelisk body & pyramidion
-      const capLeft = ob.activated ? "#7cfbe3" : isWarm ? "#f9dc8e" : "#eac488";
-      const capRight = ob.activated ? "#2ea892" : isWarm ? "#b98d3c" : "#8d6334";
+      const capLeft = ob.activated ? "#7cfbe3" : waitingTide ? "#a3eaf0" : isWarm ? "#f9dc8e" : "#eac488";
+      const capRight = ob.activated ? "#2ea892" : waitingTide ? "#4c9fae" : isWarm ? "#b98d3c" : "#8d6334";
       this.drawObeliskStructure(ctx, ob, capLeft, capRight);
 
       // Activation crown aura at apex when ACTIVE or pulsing
@@ -4209,7 +4275,7 @@
       const n1EndX = n1LockedToNode2 ? n2x : n1x + Math.cos(n1Rad) * 235;
       const n1EndY = n1LockedToNode2 ? n2y : n1y + Math.sin(n1Rad) * 235;
 
-      if (node1.displayFocus > 0.04) {
+      if (this.lightNetwork.relayActive && node1.displayFocus > 0.04) {
         this.drawLightBeam(ctx, n1x, n1y, n1EndX, n1EndY, {
           color: n1Focused && n1LockedToNode2 ? "#6fffe3" : "#ffd270",
           coreColor: "#ffffff",
@@ -4316,9 +4382,11 @@
         const py = Math.max(104, activeOb.y - activeOb.height - 62 + bob);
         const accent = activeOb.activated
           ? "#49e3c6"
-          : activeOb.state === "ALIGNED" || activeOb.state === "TUNING"
-            ? "#f2cb6e"
-            : "#dfb87a";
+          : activeOb.state === "WAITING TIDE"
+            ? "#65d5e5"
+            : activeOb.state === "ALIGNED" || activeOb.state === "TUNING"
+              ? "#f2cb6e"
+              : "#dfb87a";
 
         ctx.save();
         ctx.fillStyle = "rgba(18, 12, 8, 0.92)";
@@ -4331,16 +4399,27 @@
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillStyle = accent;
-        ctx.font = 'bold 10.5px "Segoe UI", sans-serif';
-        ctx.fillText(
-          `NODE ${activeOb.nodeIndex} · ${activeOb.state} · ROT ${activeOb.rotation}°/${activeOb.targetRotation}° · FOCUS ${activeOb.focusPercent}%`,
-          px,
-          py - 14
-        );
-
-        ctx.fillStyle = "#f4dfba";
-        ctx.font = 'bold 11px "Segoe UI", sans-serif';
-        ctx.fillText("[Q]/[E] Focus (≥75%) · [SPACE] Rotate Dial", px, py + 7);
+        if (activeOb.state === "WAITING TIDE") {
+          ctx.font = 'bold 10px "Segoe UI", sans-serif';
+          ctx.fillText(`NODE ${activeOb.nodeIndex} · WAITING FOR FLOOD`, px, py - 14);
+          ctx.fillStyle = "#f4dfba";
+          ctx.font = 'bold 9.5px "Segoe UI", sans-serif';
+          ctx.fillText(
+            `LEVEL ${Math.round(this.tide.level * 100)}% / ${Math.round(this.lightNetwork.requiredTideLevel * 100)}% · ${Math.ceil(this.tide.timer)}s`,
+            px,
+            py + 7
+          );
+        } else {
+          ctx.font = 'bold 10.5px "Segoe UI", sans-serif';
+          ctx.fillText(
+            `NODE ${activeOb.nodeIndex} · ${activeOb.state} · ROT ${activeOb.rotation}°/${activeOb.targetRotation}° · FOCUS ${activeOb.focusPercent}%`,
+            px,
+            py - 14
+          );
+          ctx.fillStyle = "#f4dfba";
+          ctx.font = 'bold 11px "Segoe UI", sans-serif';
+          ctx.fillText("[Q]/[E] Focus (≥75%) · [SPACE] Rotate Dial", px, py + 7);
+        }
         ctx.restore();
         return;
       }

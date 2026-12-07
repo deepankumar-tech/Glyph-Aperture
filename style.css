@@ -173,6 +173,16 @@ body {
   text-shadow: 0 0 9px rgba(111, 226, 255, 0.42);
 }
 
+.hud-tide.synced {
+  color: #49e3c6;
+  text-shadow: 0 0 10px rgba(73, 227, 198, 0.58);
+}
+
+.hud-tide.warning {
+  color: #ffd27c;
+  text-shadow: 0 0 10px rgba(255, 190, 91, 0.56);
+}
+
 .hud-btn {
   margin-left: 4px;
   padding: 5px 11px;
@@ -340,9 +350,20 @@ body {
   color: var(--glyph-teal);
 }
 
+.context-badge.waiting-tide {
+  background: rgba(101, 213, 229, 0.16);
+  border-color: rgba(101, 213, 229, 0.58);
+  color: #8de5ef;
+}
+
 .context-text {
   font-size: 0.78rem;
   color: var(--sand-cream);
+}
+
+.tide-warning {
+  color: #ffd27c;
+  letter-spacing: 0.04em;
 }
 
 /* Phase 10 Interactive Glyph Puzzle HUD */
