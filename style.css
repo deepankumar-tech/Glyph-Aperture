@@ -162,6 +162,17 @@ body {
   text-shadow: 0 0 10px rgba(255, 162, 64, 0.5);
 }
 
+.hud-tide {
+  min-width: 104px;
+  color: #a4e9dc;
+  font-size: 0.66rem;
+}
+
+.hud-tide.flood {
+  color: #8feaff;
+  text-shadow: 0 0 9px rgba(111, 226, 255, 0.42);
+}
+
 .hud-btn {
   margin-left: 4px;
   padding: 5px 11px;

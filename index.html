@@ -24,6 +24,8 @@
           <span id="hud-sharpness" class="hud-value hud-sharpness">0%</span>
           <span class="hud-label hud-sep">WIND</span>
           <span id="hud-wind" class="hud-value hud-wind">→ CALM</span>
+          <span class="hud-label hud-sep">TIDE</span>
+          <span id="hud-tide" class="hud-value hud-tide" aria-label="Tide state and water level">↘ EBB 14% · 18s</span>
         </div>
         <div class="hud-cluster hud-right">
           <span class="hud-label">SUNLIGHT</span>
@@ -82,9 +84,9 @@
         </div>
       </aside>
 
-      <!-- Phase 11 Desert Wind Simulation Controls Bar (subtle bottom bar during PLAYING) -->
-      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 11 Wind Simulation Controls">
-        <span class="phase-tag">PHASE 11 · DESERT WIND</span>
+      <!-- Phase 13 Tide Simulation Controls Bar (subtle bottom bar during PLAYING) -->
+      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 13 Tide Simulation Controls">
+        <span class="phase-tag">PHASE 13 · TIDE SIMULATION</span>
         <span class="phase-hint">[WASD] Move · [Space] Rotate · [Q/E] Focus · [1-4/Click] Activate Glyphs · [C] Colliders</span>
         <div class="phase-actions">
           <button id="btn-toggle-debug" class="mini-btn" type="button" aria-pressed="false">Colliders</button>
@@ -97,10 +99,10 @@
       <section id="overlay-menu" class="overlay active" role="dialog" aria-labelledby="menu-title">
         <div class="tablet-card">
           <div class="tablet-emblem" aria-hidden="true">◈</div>
-          <p class="tablet-kicker">PHASE XI · DESERT WIND SIMULATION</p>
+          <p class="tablet-kicker">PHASE XIII · TIDE SIMULATION</p>
           <h1 id="menu-title" class="tablet-title">GLYPH APERTURE CONTROL</h1>
           <p class="tablet-subtitle">
-            Brave shifting desert winds and sand gusts that sway temple flames and scatter projection clarity as you align the obelisks and glyph sequence.
+            Read the ebb to uncover buried glyph paths, then harness the flood to awaken the temple sluices and align the obelisks.
           </p>
           <div class="tablet-actions">
             <button id="btn-start" class="stone-btn primary" type="button">ENTER THE COURT</button>

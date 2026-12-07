@@ -245,6 +245,7 @@
         hudBadge: document.getElementById("hud-state-badge"),
         hudSharpness: document.getElementById("hud-sharpness"),
         hudWind: document.getElementById("hud-wind"),
+        hudTide: document.getElementById("hud-tide"),
         hudTimer: document.getElementById("hud-timer"),
         hudSunlight: document.getElementById("hud-sunlight"),
         hudSunBar: document.getElementById("hud-sun-bar"),
@@ -292,6 +293,7 @@
       this.braziers = this.createBraziers();
       this.waterBasins = this.createWaterBasins();
       this.carvedFloorGlyphs = this.createCarvedFloorGlyphs();
+      this.tide = this.createTideState();
       this.dustMotes = this.createDustMotes(64);
       this.windRibbons = this.createWindRibbons(6);
 
@@ -735,6 +737,91 @@
         { id: "SW-WATER", shape: "circle", x: 222, y: 618, radius: 36, phase: 2.9 },
         { id: "SE-WATER", shape: "circle", x: 1058, y: 618, radius: 36, phase: 4.1 },
       ];
+    }
+
+    /** Creates the alternating tide, current, sluice channels, and fixed water-particle pool. */
+    createTideState() {
+      const particles = new Array(32);
+      for (let i = 0; i < particles.length; i += 1) {
+        particles[i] = {
+          active: false,
+          basinIndex: 0,
+          x: 0,
+          y: 0,
+          life: 0,
+          maxLife: 3,
+          size: 1,
+          phase: 0,
+        };
+      }
+      const channelParticles = new Array(24);
+      for (let i = 0; i < channelParticles.length; i += 1) {
+        channelParticles[i] = {
+          active: false,
+          channelIndex: 0,
+          progress: 0,
+          speed: 0.24,
+          size: 1,
+          phase: 0,
+        };
+      }
+
+      return {
+        state: "EBB",
+        timer: 18,
+        phaseDuration: 18,
+        level: 0.14,
+        targetLevel: 0.14,
+        currentDirection: "OUTBOUND",
+        currentX: 0.8,
+        currentY: 0.28,
+        particles,
+        particleCursor: 0,
+        channelParticles,
+        channelParticleCursor: 0,
+        channels: [
+          {
+            id: "NORTHWEST SLUICE",
+            points: [{ x: 292, y: 246 }, { x: 324, y: 250 }, { x: 352, y: 292 }, { x: 382, y: 329 }],
+            gateX: 382,
+            gateY: 329,
+            glyph: "wave",
+            phase: 0,
+            charge: 0,
+            active: false,
+          },
+          {
+            id: "NORTHEAST SLUICE",
+            points: [{ x: 988, y: 246 }, { x: 956, y: 250 }, { x: 928, y: 292 }, { x: 898, y: 329 }],
+            gateX: 898,
+            gateY: 329,
+            glyph: "diamond",
+            phase: 1.4,
+            charge: 0,
+            active: false,
+          },
+          {
+            id: "SOUTHWEST SLUICE",
+            points: [{ x: 256, y: 618 }, { x: 302, y: 604 }, { x: 346, y: 568 }, { x: 382, y: 542 }],
+            gateX: 382,
+            gateY: 542,
+            glyph: "triad",
+            phase: 2.8,
+            charge: 0,
+            active: false,
+          },
+          {
+            id: "SOUTHEAST SLUICE",
+            points: [{ x: 1024, y: 618 }, { x: 978, y: 604 }, { x: 934, y: 568 }, { x: 898, y: 542 }],
+            gateX: 898,
+            gateY: 542,
+            glyph: "eye",
+            phase: 4.2,
+            charge: 0,
+            active: false,
+          },
+        ],
+      };
     }
 
     /** Builds all custom AABB and Circular collision objects for the temple court. */
@@ -1661,6 +1748,7 @@
       this.glyphPuzzle = this.createGlyphPuzzleState();
       this.desertWind = this.createDesertWindState();
       this.erosion = this.createErosionState();
+      this.tide = this.createTideState();
       for (const sp of this.sandPool.particles) {
         sp.active = false;
       }
@@ -1671,6 +1759,7 @@
       this.updateSharpnessHud();
       this.updateGlyphPuzzleHud();
       this.updateWindHud();
+      this.updateTideHud();
       this.setState(targetState);
     }
 
@@ -1803,6 +1892,7 @@
       this.updateLightNetwork(dt);
       this.updateDesertWind(dt);
       this.updateErosion(dt);
+      this.updateTide(dt);
       this.updateSilhouetteSystem(dt);
 
       if (this.state === GameState.PLAYING) {
@@ -1956,6 +2046,141 @@
         el.textContent = label;
       }
       el.classList.toggle("gust", wind.gustFactor > 0.35);
+    }
+
+    /** Advances the alternating tide, water current, sluice charge, and pooled ripples. */
+    updateTide(dt) {
+      const tide = this.tide;
+      tide.timer -= dt;
+      if (tide.timer <= 0) {
+        tide.state = tide.state === "EBB" ? "FLOOD" : "EBB";
+        tide.targetLevel = tide.state === "FLOOD" ? 0.92 : 0.14;
+        tide.currentDirection = tide.state === "FLOOD" ? "INBOUND" : "OUTBOUND";
+        tide.currentX = tide.state === "FLOOD" ? -0.8 : 0.8;
+        tide.currentY = tide.state === "FLOOD" ? -0.28 : 0.28;
+        tide.timer += tide.phaseDuration;
+      }
+
+      tide.level += (tide.targetLevel - tide.level) * (1 - Math.exp(-0.42 * dt));
+      const floodStrength = tide.state === "FLOOD" ? clamp((tide.level - 0.4) / 0.45, 0, 1) : 0;
+      for (const channel of tide.channels) {
+        channel.charge += (floodStrength - channel.charge) * (1 - Math.exp(-2.2 * dt));
+        channel.active = channel.charge >= 0.82;
+      }
+
+      let activeChannelParticles = 0;
+      for (const particle of tide.channelParticles) {
+        if (!particle.active) {
+          continue;
+        }
+        if (tide.state !== "FLOOD") {
+          particle.active = false;
+          continue;
+        }
+        particle.progress += particle.speed * dt;
+        if (particle.progress >= 1) {
+          particle.progress -= 1;
+        }
+        activeChannelParticles += 1;
+      }
+      const targetChannelParticles = tide.state === "FLOOD" ? Math.round(tide.level * 22) : 0;
+      let channelSpawnBudget = Math.ceil(dt * 20);
+      while (activeChannelParticles < targetChannelParticles && channelSpawnBudget > 0) {
+        const particle = tide.channelParticles[tide.channelParticleCursor];
+        tide.channelParticleCursor = (tide.channelParticleCursor + 1) % tide.channelParticles.length;
+        channelSpawnBudget -= 1;
+        if (particle.active) {
+          continue;
+        }
+        particle.active = true;
+        particle.channelIndex = Math.floor(Math.random() * tide.channels.length);
+        particle.progress = Math.random();
+        particle.speed = 0.18 + Math.random() * 0.2;
+        particle.size = 0.8 + Math.random() * 1.1;
+        particle.phase = Math.random() * Math.PI * 2;
+        activeChannelParticles += 1;
+      }
+
+      const particles = tide.particles;
+      let activeCount = 0;
+      for (const particle of particles) {
+        if (!particle.active) {
+          continue;
+        }
+
+        particle.life += dt;
+        if (particle.life >= particle.maxLife) {
+          particle.active = false;
+          continue;
+        }
+
+        const basin = this.waterBasins[particle.basinIndex];
+        const speed = 10 + tide.level * 18;
+        particle.x += tide.currentX * speed * dt;
+        particle.y += tide.currentY * speed * dt + Math.sin(this.ambientClock * 2 + particle.phase) * 2 * dt;
+        const outside =
+          basin.shape === "aabb"
+            ? particle.x < basin.x + 5 ||
+              particle.x > basin.x + basin.w - 5 ||
+              particle.y < basin.y + basin.h * (1 - (0.18 + tide.level * 0.82)) ||
+              particle.y > basin.y + basin.h - 4
+            : Math.hypot(particle.x - basin.x, particle.y - basin.y) > basin.radius * (0.22 + 0.78 * tide.level);
+        if (outside) {
+          particle.active = false;
+          continue;
+        }
+        activeCount += 1;
+      }
+
+      const targetParticles = Math.round(4 + tide.level * 24);
+      let spawnBudget = Math.ceil(dt * 24);
+      while (activeCount < targetParticles && spawnBudget > 0) {
+        const particle = particles[tide.particleCursor];
+        tide.particleCursor = (tide.particleCursor + 1) % particles.length;
+        spawnBudget -= 1;
+        if (particle.active) {
+          continue;
+        }
+
+        const basinIndex = Math.floor(Math.random() * this.waterBasins.length);
+        const basin = this.waterBasins[basinIndex];
+        particle.basinIndex = basinIndex;
+        if (basin.shape === "aabb") {
+          const waterTop = basin.y + basin.h * (1 - (0.18 + tide.level * 0.82));
+          particle.x = basin.x + 6 + Math.random() * (basin.w - 12);
+          particle.y = waterTop + Math.random() * (basin.y + basin.h - waterTop - 4);
+        } else {
+          const angle = Math.random() * Math.PI * 2;
+          const radius = Math.sqrt(Math.random()) * basin.radius * (0.22 + 0.78 * tide.level);
+          particle.x = basin.x + Math.cos(angle) * radius;
+          particle.y = basin.y + Math.sin(angle) * radius;
+        }
+        particle.active = true;
+        particle.life = 0;
+        particle.maxLife = 2.2 + Math.random() * 2.5;
+        particle.size = 0.7 + Math.random() * 1.2;
+        particle.phase = Math.random() * Math.PI * 2;
+        activeCount += 1;
+      }
+
+      this.updateTideHud();
+    }
+
+    /** Keeps the direction, phase, level, and phase countdown visible in the HUD. */
+    updateTideHud() {
+      const el = this.ui.hudTide;
+      if (!el || !this.tide) {
+        return;
+      }
+
+      const tide = this.tide;
+      const arrow = tide.state === "FLOOD" ? "↖" : "↘";
+      const label = `${arrow} ${tide.state} ${Math.round(tide.level * 100)}% · ${Math.ceil(tide.timer)}s`;
+      if (el.textContent !== label) {
+        el.textContent = label;
+      }
+      el.title = `${tide.currentDirection} current · ${tide.state.toLowerCase()} tide · ${Math.ceil(tide.timer)} seconds until change`;
+      el.classList.toggle("flood", tide.state === "FLOOD");
     }
 
     /** Moves surface grains and gradually wears stone while gusts briefly veil carvings. */
@@ -2802,6 +3027,7 @@
 
       // Layer 5: Animated sacred water basins, carved glyphs, and ley lines
       this.drawWaterBasins(ctx, palette);
+      this.drawTideChannels(ctx);
       this.drawCarvedGlyphsAndChannels(ctx, palette);
 
       // Layer 6: Central sunken aperture dais & collectible glyph fragments
@@ -4308,29 +4534,39 @@
 
     /** Renders animated turquoise-amber reflection water and ripples inside temple basins. */
     drawWaterBasins(ctx, palette) {
+      const tide = this.tide;
       ctx.save();
-      for (const b of this.waterBasins) {
+      for (let basinIndex = 0; basinIndex < this.waterBasins.length; basinIndex += 1) {
+        const b = this.waterBasins[basinIndex];
         ctx.save();
         if (b.shape === "aabb") {
           drawRoundedRect(ctx, b.x, b.y, b.w, b.h, 5);
           ctx.clip();
 
-          const grad = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
+          const fillRatio = 0.18 + tide.level * 0.82;
+          const waterTop = b.y + b.h * (1 - fillRatio);
+          const fillHeight = b.y + b.h - waterTop;
+          const grad = ctx.createLinearGradient(b.x, waterTop, b.x, b.y + b.h);
           grad.addColorStop(0, "#1c4a52");
           grad.addColorStop(0.55, "#25666e");
           grad.addColorStop(1, "#163b42");
           ctx.fillStyle = grad;
-          ctx.fillRect(b.x, b.y, b.w, b.h);
+          ctx.fillRect(b.x, waterTop, b.w, fillHeight);
 
-          // Animated sunlit surface ripple bands
-          ctx.strokeStyle = "rgba(154, 240, 224, 0.28)";
-          ctx.lineWidth = 1.5;
+          // Moving surface waves and reflected light follow the rising water line.
           for (let i = 0; i < 3; i += 1) {
-            const ry = b.y + 13 + i * 15;
-            const waveShift = Math.sin(this.ambientClock * 1.9 + b.phase + i) * 6;
+            const ry = waterTop + 3 + i * Math.max(3, fillHeight * 0.23);
+            const waveShift = Math.sin(this.ambientClock * 1.9 + b.phase + i) * 6 + tide.currentX * 2;
+            ctx.strokeStyle = `rgba(154, 240, 224, ${0.14 + tide.level * 0.2})`;
+            ctx.lineWidth = i === 0 ? 1.8 : 1.2;
             ctx.beginPath();
             ctx.moveTo(b.x + 12 + waveShift, ry);
-            ctx.quadraticCurveTo(b.x + b.w * 0.5, ry - 3, b.x + b.w - 12 + waveShift, ry);
+            ctx.quadraticCurveTo(
+              b.x + b.w * 0.5,
+              ry + Math.sin(this.ambientClock * 1.4 + i) * 3,
+              b.x + b.w - 12 + waveShift,
+              ry
+            );
             ctx.stroke();
           }
 
@@ -4344,16 +4580,19 @@
           ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
           ctx.clip();
 
-          const grad = ctx.createRadialGradient(b.x - 8, b.y - 8, 4, b.x, b.y, b.radius);
+          const waterRadius = b.radius * (0.22 + 0.78 * tide.level);
+          const grad = ctx.createRadialGradient(b.x - 8, b.y - 8, 2, b.x, b.y, waterRadius);
           grad.addColorStop(0, "#318087");
           grad.addColorStop(0.65, "#1f5961");
           grad.addColorStop(1, "#13353b");
           ctx.fillStyle = grad;
-          ctx.fillRect(b.x - b.radius, b.y - b.radius, b.radius * 2, b.radius * 2);
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, waterRadius, 0, Math.PI * 2);
+          ctx.fill();
 
           // Concentric gentle oasis water ripples
-          const ripple = ((this.ambientClock * 0.5 + b.phase) % 1) * (b.radius - 6);
-          ctx.strokeStyle = `rgba(162, 245, 228, ${0.34 * (1 - ripple / b.radius)})`;
+          const ripple = ((this.ambientClock * 0.5 + b.phase) % 1) * Math.max(1, waterRadius - 4);
+          ctx.strokeStyle = `rgba(162, 245, 228, ${0.34 * (1 - ripple / Math.max(1, waterRadius))})`;
           ctx.lineWidth = 1.4;
           ctx.beginPath();
           ctx.arc(b.x, b.y, 4 + ripple, 0, Math.PI * 2);
@@ -4365,9 +4604,139 @@
           ctx.arc(b.x, b.y, b.radius * 0.45, 0, Math.PI * 2);
           ctx.fill();
         }
+
+        ctx.globalAlpha = 1;
+        for (const particle of tide.particles) {
+          if (!particle.active || particle.basinIndex !== basinIndex) {
+            continue;
+          }
+          const twinkle = 0.55 + 0.45 * Math.sin(this.ambientClock * 4 + particle.phase);
+          ctx.globalAlpha = (0.16 + tide.level * 0.28) * twinkle;
+          ctx.fillStyle = "#d4fff2";
+          ctx.beginPath();
+          ctx.ellipse(particle.x, particle.y, particle.size * 1.8, particle.size * 0.65, tide.currentX * 0.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.restore();
       }
       ctx.restore();
+    }
+
+    /** Reveals dry glyph routes at ebb and fills/activates their sluices during flood. */
+    drawTideChannels(ctx) {
+      const tide = this.tide;
+      const exposure = clamp((0.66 - tide.level) / 0.48, 0, 1);
+      for (const channel of tide.channels) {
+        ctx.save();
+        if (exposure > 0.015) {
+          this.traceTideChannel(ctx, channel);
+          ctx.globalAlpha = exposure * 0.2;
+          ctx.strokeStyle = "#392818";
+          ctx.lineWidth = 5;
+          ctx.stroke();
+
+          ctx.setLineDash([2, 8]);
+          ctx.lineDashOffset = this.ambientClock * 8;
+          ctx.globalAlpha = exposure * 0.68;
+          ctx.strokeStyle = "#8ee4d1";
+          ctx.lineWidth = 1.5;
+          ctx.shadowColor = "#58cab6";
+          ctx.shadowBlur = 5;
+          this.traceTideChannel(ctx, channel);
+          ctx.stroke();
+
+          ctx.save();
+          ctx.translate(channel.gateX, channel.gateY);
+          ctx.setLineDash([]);
+          ctx.globalAlpha = exposure * 0.78;
+          ctx.strokeStyle = "#a9f3dc";
+          ctx.lineWidth = 1.3;
+          this.traceGlyphPath(ctx, 7, channel.glyph);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        if (channel.charge > 0.015) {
+          this.traceTideChannel(ctx, channel);
+          ctx.setLineDash([]);
+          ctx.globalAlpha = channel.charge * 0.52;
+          ctx.strokeStyle = "#40bfc4";
+          ctx.lineWidth = 3 + channel.charge * 3;
+          ctx.shadowColor = "#50f4e0";
+          ctx.shadowBlur = 9;
+          ctx.stroke();
+
+          ctx.setLineDash([10, 12]);
+          ctx.lineDashOffset = -this.ambientClock * 24;
+          ctx.globalAlpha = channel.charge * 0.82;
+          ctx.strokeStyle = "#b9fff0";
+          ctx.lineWidth = 1.5;
+          ctx.shadowBlur = 4;
+          this.traceTideChannel(ctx, channel);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        if (channel.charge > 0.04) {
+          ctx.save();
+          ctx.translate(channel.gateX, channel.gateY);
+          ctx.globalAlpha = 0.3 + channel.charge * 0.7;
+          ctx.fillStyle = channel.active ? "rgba(70, 224, 204, 0.38)" : "rgba(27, 105, 110, 0.32)";
+          ctx.strokeStyle = channel.active ? "#8fffea" : "#62c6bd";
+          ctx.shadowColor = "#49e3c6";
+          ctx.shadowBlur = channel.active ? 10 : 4;
+          ctx.lineWidth = channel.active ? 2 : 1.2;
+          ctx.beginPath();
+          ctx.arc(0, 0, 10 + channel.charge * 2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.beginPath();
+          this.traceGlyphPath(ctx, 5.5, channel.glyph);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      for (const particle of tide.channelParticles) {
+        if (!particle.active) {
+          continue;
+        }
+        const points = tide.channels[particle.channelIndex].points;
+        const inverse = 1 - particle.progress;
+        const x =
+          inverse * inverse * inverse * points[0].x +
+          3 * inverse * inverse * particle.progress * points[1].x +
+          3 * inverse * particle.progress * particle.progress * points[2].x +
+          particle.progress * particle.progress * particle.progress * points[3].x;
+        const y =
+          inverse * inverse * inverse * points[0].y +
+          3 * inverse * inverse * particle.progress * points[1].y +
+          3 * inverse * particle.progress * particle.progress * points[2].y +
+          particle.progress * particle.progress * particle.progress * points[3].y;
+        ctx.save();
+        ctx.globalAlpha = 0.48 + 0.42 * Math.sin(this.ambientClock * 5 + particle.phase);
+        ctx.fillStyle = "#d5fff2";
+        ctx.shadowColor = "#6ef4df";
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.ellipse(x, y, particle.size * 2.2, particle.size * 0.8, tide.currentX * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    traceTideChannel(ctx, channel) {
+      const points = channel.points;
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      ctx.bezierCurveTo(
+        points[1].x,
+        points[1].y,
+        points[2].x,
+        points[2].y,
+        points[3].x,
+        points[3].y
+      );
     }
 
     /** Renders color-coded AABB & Circular colliders, zones, contact normals, and telemetry. */
