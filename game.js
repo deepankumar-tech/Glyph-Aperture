@@ -234,16 +234,19 @@
     };
   }
 
-  /** Procedural Web Audio synthesizer for ancient-stone UI and mechanism feedback. */
+  /** Procedural Web Audio synthesizer for ancient-stone SFX, music, wind & water ambience. */
   class SoundController {
     constructor(settings) {
       this.settings = settings;
       this.ctx = null;
       this.lastIrisTick = 0;
+      this.ambience = null;
+      this.music = null;
+      this.nextMusicNoteTime = 0;
     }
 
-    ensureContext() {
-      if (!this.settings.soundEnabled || this.settings.volume <= 0) {
+    ensureContext(allowWithoutSoundFlag = false) {
+      if ((!allowWithoutSoundFlag && !this.settings.soundEnabled) || this.settings.volume <= 0) {
         return null;
       }
       if (!this.ctx) {
@@ -257,6 +260,117 @@
         this.ctx.resume().catch(() => {});
       }
       return this.ctx;
+    }
+
+    createNoiseBuffer(ctx, seconds = 2) {
+      const length = Math.floor(ctx.sampleRate * seconds);
+      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      let lastOut = 0;
+      for (let i = 0; i < length; i += 1) {
+        const white = Math.random() * 2 - 1;
+        lastOut = (lastOut + 0.04 * white) / 1.04;
+        data[i] = lastOut * 2.4;
+      }
+      return buffer;
+    }
+
+    ensureAmbienceGraph() {
+      const ctx = this.ctx;
+      if (!ctx || this.ambience) {
+        return;
+      }
+      const noiseBuffer = this.createNoiseBuffer(ctx, 3);
+
+      // Wind: bandpass-filtered noise modulated by wind intensity and gusts
+      const windSource = ctx.createBufferSource();
+      windSource.buffer = noiseBuffer;
+      windSource.loop = true;
+      const windFilter = ctx.createBiquadFilter();
+      windFilter.type = "bandpass";
+      windFilter.frequency.value = 340;
+      windFilter.Q.value = 1.6;
+      const windGain = ctx.createGain();
+      windGain.gain.value = 0;
+      windSource.connect(windFilter);
+      windFilter.connect(windGain);
+      windGain.connect(ctx.destination);
+      windSource.start();
+
+      // Water: lowpass-filtered noise modulated by tide level
+      const waterSource = ctx.createBufferSource();
+      waterSource.buffer = noiseBuffer;
+      waterSource.loop = true;
+      const waterFilter = ctx.createBiquadFilter();
+      waterFilter.type = "lowpass";
+      waterFilter.frequency.value = 620;
+      const waterGain = ctx.createGain();
+      waterGain.gain.value = 0;
+      waterSource.connect(waterFilter);
+      waterFilter.connect(waterGain);
+      waterGain.connect(ctx.destination);
+      waterSource.start();
+
+      this.ambience = { windFilter, windGain, waterFilter, waterGain };
+
+      // Optional background music: warm desert sanctum drone (D3 + A3)
+      const droneFilter = ctx.createBiquadFilter();
+      droneFilter.type = "lowpass";
+      droneFilter.frequency.value = 460;
+      const droneGain = ctx.createGain();
+      droneGain.gain.value = 0;
+
+      const osc1 = ctx.createOscillator();
+      osc1.type = "triangle";
+      osc1.frequency.value = 146.83; // D3
+      const osc2 = ctx.createOscillator();
+      osc2.type = "sine";
+      osc2.frequency.value = 220; // A3
+
+      osc1.connect(droneFilter);
+      osc2.connect(droneFilter);
+      droneFilter.connect(droneGain);
+      droneGain.connect(ctx.destination);
+      osc1.start();
+      osc2.start();
+
+      this.music = { droneGain, droneFilter };
+      this.nextMusicNoteTime = ctx.currentTime + 1.5;
+    }
+
+    updateAmbience({ windIntensity = 0.3, gustFactor = 0, tideLevel = 0.2, active = false } = {}) {
+      if (!this.ctx) {
+        return;
+      }
+      this.ensureAmbienceGraph();
+      if (!this.ambience || !this.music) {
+        return;
+      }
+
+      const now = this.ctx.currentTime;
+      const master = this.settings.soundEnabled ? clamp(this.settings.volume, 0, 1) : 0;
+      const canPlayAmb = active && this.settings.ambienceEnabled && master > 0;
+      const canPlayMusic = active && this.settings.musicEnabled && master > 0;
+
+      const windTarget = canPlayAmb ? (0.015 + windIntensity * 0.055 + gustFactor * 0.065) * master : 0;
+      const windFreq = 260 + windIntensity * 280 + gustFactor * 340;
+      this.ambience.windGain.gain.setTargetAtTime(windTarget, now, 0.18);
+      this.ambience.windFilter.frequency.setTargetAtTime(windFreq, now, 0.2);
+
+      const wavePulse = 0.78 + 0.22 * Math.sin(now * 1.1);
+      const waterTarget = canPlayAmb ? (0.012 + tideLevel * 0.055) * wavePulse * master : 0;
+      this.ambience.waterGain.gain.setTargetAtTime(waterTarget, now, 0.22);
+      this.ambience.waterFilter.frequency.setTargetAtTime(480 + tideLevel * 380, now, 0.25);
+
+      const droneTarget = canPlayMusic ? 0.032 * master : 0;
+      this.music.droneGain.gain.setTargetAtTime(droneTarget, now, 0.45);
+
+      if (canPlayMusic && now >= this.nextMusicNoteTime) {
+        const scale = [293.66, 349.23, 392.0, 440.0, 523.25, 587.33];
+        const note = scale[Math.floor(Math.random() * scale.length)];
+        this.playTone({ freq: note, endFreq: note, duration: 1.6, type: "sine", gain: 0.045 });
+        this.nextMusicNoteTime = now + 2.6 + Math.random() * 2.8;
+      }
     }
 
     playTone({ freq = 440, endFreq = null, duration = 0.12, type = "sine", gain = 0.16, delay = 0 } = {}) {
@@ -287,7 +401,13 @@
     }
 
     playDialClick() {
-      this.playTone({ freq: 155, endFreq: 88, duration: 0.08, type: "triangle", gain: 0.22 });
+      this.playTone({ freq: 155, endFreq: 84, duration: 0.09, type: "triangle", gain: 0.22 });
+      this.playTone({ freq: 92, endFreq: 68, duration: 0.11, type: "sine", gain: 0.12, delay: 0.02 });
+    }
+
+    playObeliskActivate() {
+      this.playTone({ freq: 293.66, duration: 0.25, type: "triangle", gain: 0.14, delay: 0 });
+      this.playTone({ freq: 440.0, duration: 0.28, type: "sine", gain: 0.15, delay: 0.06 });
     }
 
     playIrisTick() {
@@ -364,6 +484,8 @@
         btnPauseHud: document.getElementById("btn-pause-hud"),
         settingsOverlay: document.getElementById("overlay-settings"),
         settingSound: document.getElementById("setting-sound"),
+        settingMusic: document.getElementById("setting-music"),
+        settingAmbience: document.getElementById("setting-ambience"),
         settingVolume: document.getElementById("setting-volume"),
         settingVolumeLabel: document.getElementById("setting-volume-label"),
         settingParallax: document.getElementById("setting-parallax"),
@@ -814,6 +936,7 @@
         sharpness: 0,
         sharpnessPercent: 0,
         penumbraWidth: 18,
+        captureFlash: 0,
       };
     }
 
@@ -1787,6 +1910,20 @@
           this.applySettingsToUi();
         });
       }
+      if (this.ui.settingMusic) {
+        this.ui.settingMusic.addEventListener("change", (event) => {
+          this.settings.musicEnabled = Boolean(event.target.checked);
+          this.saveSettings();
+          this.applySettingsToUi();
+        });
+      }
+      if (this.ui.settingAmbience) {
+        this.ui.settingAmbience.addEventListener("change", (event) => {
+          this.settings.ambienceEnabled = Boolean(event.target.checked);
+          this.saveSettings();
+          this.applySettingsToUi();
+        });
+      }
       if (this.ui.settingVolume) {
         this.ui.settingVolume.addEventListener("input", (event) => {
           this.settings.volume = clamp(Number(event.target.value) / 100, 0, 1);
@@ -2100,6 +2237,8 @@
     loadSettings() {
       const defaults = {
         soundEnabled: true,
+        musicEnabled: true,
+        ambienceEnabled: true,
         volume: 0.65,
         parallaxEnabled: true,
         reducedParticles: false,
@@ -2112,6 +2251,8 @@
         const parsed = JSON.parse(raw);
         return {
           soundEnabled: typeof parsed.soundEnabled === "boolean" ? parsed.soundEnabled : defaults.soundEnabled,
+          musicEnabled: typeof parsed.musicEnabled === "boolean" ? parsed.musicEnabled : defaults.musicEnabled,
+          ambienceEnabled: typeof parsed.ambienceEnabled === "boolean" ? parsed.ambienceEnabled : defaults.ambienceEnabled,
           volume: typeof parsed.volume === "number" ? clamp(parsed.volume, 0, 1) : defaults.volume,
           parallaxEnabled: typeof parsed.parallaxEnabled === "boolean" ? parsed.parallaxEnabled : defaults.parallaxEnabled,
           reducedParticles: typeof parsed.reducedParticles === "boolean" ? parsed.reducedParticles : defaults.reducedParticles,
@@ -2140,6 +2281,12 @@
       }
       if (this.ui.settingSound) {
         this.ui.settingSound.checked = this.settings.soundEnabled;
+      }
+      if (this.ui.settingMusic) {
+        this.ui.settingMusic.checked = this.settings.musicEnabled;
+      }
+      if (this.ui.settingAmbience) {
+        this.ui.settingAmbience.checked = this.settings.ambienceEnabled;
       }
       if (this.ui.settingVolume) {
         this.ui.settingVolume.value = String(Math.round(this.settings.volume * 100));
@@ -2299,6 +2446,15 @@
 
       this.updatePlayerParticles(dt);
       this.updateInteractPulses(dt);
+      if (this.silhouette && this.silhouette.captureFlash > 0) {
+        this.silhouette.captureFlash = Math.max(0, this.silhouette.captureFlash - dt * 1.15);
+      }
+      this.sound.updateAmbience({
+        windIntensity: this.desertWind ? this.desertWind.effectiveIntensity : 0.3,
+        gustFactor: this.desertWind ? this.desertWind.gustFactor : 0,
+        tideLevel: this.tide ? this.tide.level : 0.2,
+        active: this.state === GameState.PLAYING,
+      });
 
       const bothActive = this.lightNetwork.projectionActive;
       const ringMultiplier =
@@ -2977,6 +3133,7 @@
         return false;
       }
       this.sound.playCaptureSuccess();
+      sil.captureFlash = 1;
 
       const sizeAccuracy = clamp(1 - radiusError / (sil.targetRadius * 0.25), 0, 1);
       const centerAccuracy = clamp(1 - centerError / 20, 0, 1);
@@ -3358,6 +3515,18 @@
       this.refreshObeliskStatus(iob);
       this.updateNodeAlignmentHud();
       iob.pulseBoost = 1.0;
+      if (iob.rotation === iob.targetRotation) {
+        this.sound.playObeliskActivate();
+        this.interactPulses.push({
+          x: iob.x,
+          y: iob.y - 26,
+          radius: 14,
+          maxRadius: 96,
+          life: 0,
+          duration: 0.55,
+          color: "#6fffe3",
+        });
+      }
       const challenge = this.silhouetteChallenge;
       if (
         challenge.stageIndex === 0 &&
@@ -4346,7 +4515,25 @@
         ctx.restore();
       }
 
-      // 5. Sharpness % visual feedback pill at bottom of the central screen
+      // 5. Silhouette capture shockwave & harmonic rune flash
+      if (sil.captureFlash > 0) {
+        const t = 1 - sil.captureFlash;
+        ctx.save();
+        ctx.globalAlpha = sil.captureFlash * 0.85;
+        ctx.strokeStyle = "#9effed";
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, 18 + t * (screenRadius - 12), 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = `rgba(111, 255, 227, ${sil.captureFlash * 0.28})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, screenRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 6. Sharpness % visual feedback pill at bottom of the central screen
       ctx.fillStyle = "rgba(18, 11, 7, 0.84)";
       ctx.strokeStyle = isCrisp ? "#49e3c6" : "rgba(223, 184, 122, 0.5)";
       ctx.lineWidth = 1.2;
@@ -4370,6 +4557,7 @@
           continue;
         }
         const bob = Math.sin(this.ambientClock * 3.1 + frag.phase) * 4;
+        const glyphPulse = 0.72 + 0.28 * Math.sin(this.ambientClock * 3.6 + frag.phase);
         const fx = frag.x;
         const fy = frag.y - 12 + bob;
 
@@ -4382,14 +4570,27 @@
         ctx.fill();
 
         // Outer glowing pickup halo
-        const halo = ctx.createRadialGradient(fx, fy, 2, fx, fy, 26);
-        halo.addColorStop(0, "rgba(104, 255, 227, 0.55)");
-        halo.addColorStop(0.6, "rgba(242, 203, 110, 0.22)");
+        const haloRadius = 24 + glyphPulse * 5;
+        const halo = ctx.createRadialGradient(fx, fy, 2, fx, fy, haloRadius);
+        halo.addColorStop(0, `rgba(104, 255, 227, ${0.42 + glyphPulse * 0.24})`);
+        halo.addColorStop(0.6, `rgba(242, 203, 110, ${0.16 + glyphPulse * 0.12})`);
         halo.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.fillStyle = halo;
         ctx.beginPath();
-        ctx.arc(fx, fy, 26, 0, Math.PI * 2);
+        ctx.arc(fx, fy, haloRadius, 0, Math.PI * 2);
         ctx.fill();
+
+        // Rotating arcane rune ring
+        ctx.save();
+        ctx.translate(fx, fy);
+        ctx.rotate(this.ambientClock * 1.1 + frag.phase);
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = `rgba(104, 255, 227, ${0.35 + glyphPulse * 0.35})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 19, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
 
         // Carved sandstone medallion backing
         ctx.fillStyle = "#3a2513";
@@ -4788,9 +4989,10 @@
         ctx.fill();
         ctx.stroke();
 
-        // Sunlit/glowing inner leading edge on each shutter blade
+        // Sunlit/glowing inner leading edge on each shutter blade with subtle shimmer
+        const bladeShimmer = 0.85 + 0.15 * Math.sin(this.ambientClock * 4.2 + i * 0.8);
         ctx.strokeStyle = openness > 0.15 ? stateColor : "rgba(244, 212, 156, 0.45)";
-        ctx.globalAlpha = 0.45 + openness * 0.4;
+        ctx.globalAlpha = (0.45 + openness * 0.4) * bladeShimmer;
         ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.moveTo(-20.5, 3.2);
@@ -5153,10 +5355,11 @@
       ctx.save();
       ctx.lineCap = "round";
 
-      // Outer atmospheric beam glow
+      // Outer atmospheric beam glow with subtle breathing
+      const beamBreath = 0.94 + 0.06 * Math.sin(this.ambientClock * 3.2);
       ctx.strokeStyle = opts.color;
-      ctx.globalAlpha = opts.alpha * 0.42;
-      ctx.lineWidth = opts.width * 2.2;
+      ctx.globalAlpha = opts.alpha * 0.42 * beamBreath;
+      ctx.lineWidth = opts.width * (2.15 + 0.12 * beamBreath);
       ctx.shadowColor = opts.color;
       ctx.shadowBlur = opts.focused ? 16 : 8;
       ctx.beginPath();
@@ -5406,7 +5609,9 @@
         }
         const directionLength = Math.hypot(particle.vx, particle.vy) || 1;
         const streakLength = particle.streak * (1 + wind.gustFactor * 1.8);
-        ctx.globalAlpha = particle.alpha * (0.72 + wind.gustFactor * 0.75);
+        const lifeRatio = clamp(particle.life / Math.max(0.01, particle.maxLife), 0, 1);
+        const lifeFade = Math.sin(lifeRatio * Math.PI);
+        ctx.globalAlpha = particle.alpha * (0.72 + wind.gustFactor * 0.75) * (0.35 + 0.65 * lifeFade);
         ctx.strokeStyle = particle.depth > 0.7 ? "#ffe0aa" : "#c99a60";
         ctx.lineWidth = particle.size;
         ctx.lineCap = "round";
@@ -5510,6 +5715,23 @@
           grad.addColorStop(0.55, "#25666e");
           grad.addColorStop(1, "#163b42");
           ctx.fillStyle = grad;
+          ctx.fillRect(b.x, waterTop, b.w, fillHeight);
+
+          // Tide transition shoreline foam & animated sunlight water reflections
+          const foamAlpha = 0.25 + 0.2 * Math.sin(this.ambientClock * 2.6 + b.phase);
+          ctx.strokeStyle = `rgba(218, 255, 245, ${foamAlpha})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(b.x + 6, waterTop + 1);
+          ctx.lineTo(b.x + b.w - 6, waterTop + 1);
+          ctx.stroke();
+
+          const sunShimmerX = b.x + b.w * (0.28 + 0.44 * (0.5 + 0.5 * Math.sin(this.ambientClock * 0.9 + b.phase)));
+          const reflGrad = ctx.createLinearGradient(sunShimmerX - 18, waterTop, sunShimmerX + 18, b.y + b.h);
+          reflGrad.addColorStop(0, "rgba(255, 224, 155, 0.22)");
+          reflGrad.addColorStop(0.5, "rgba(130, 248, 226, 0.12)");
+          reflGrad.addColorStop(1, "rgba(255, 224, 155, 0)");
+          ctx.fillStyle = reflGrad;
           ctx.fillRect(b.x, waterTop, b.w, fillHeight);
 
           // Moving surface waves and reflected light follow the rising water line.
