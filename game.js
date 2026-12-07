@@ -243,6 +243,7 @@
       this.ui = {
         hud: document.getElementById("hud"),
         hudBadge: document.getElementById("hud-state-badge"),
+        hudSharpness: document.getElementById("hud-sharpness"),
         hudTimer: document.getElementById("hud-timer"),
         hudSunlight: document.getElementById("hud-sunlight"),
         hudSunBar: document.getElementById("hud-sun-bar"),
@@ -300,6 +301,7 @@
       this.debugColliders = false;
       this.lightNetwork = this.createLightNetworkState();
       this.sunlight = this.createSunlightState();
+      this.silhouette = this.createSilhouetteState();
 
       // Offscreen cached background & static masonry buffers
       this.bgLayers = this.buildParallaxBackgroundLayers();
@@ -513,6 +515,19 @@
         sunCore: [255, 250, 218],
         sunHalo: [255, 216, 118],
         rayColor: [255, 232, 162],
+      };
+    }
+
+    /** Creates Phase 9 Shadow & Silhouette projection state for the central sandstone screen. */
+    createSilhouetteState() {
+      return {
+        targetRadius: 56,
+        projectedRadius: 12,
+        offsetX: 10,
+        offsetY: 8,
+        sharpness: 0,
+        sharpnessPercent: 0,
+        penumbraWidth: 18,
       };
     }
 
@@ -1477,8 +1492,10 @@
       this.interactiveObelisks = this.createInteractiveObelisks();
       this.lightNetwork = this.createLightNetworkState();
       this.sunlight = this.createSunlightState();
+      this.silhouette = this.createSilhouetteState();
       this.colliders = this.buildCollisionWorld();
       this.updateSunlightHud();
+      this.updateSharpnessHud();
       this.setState(targetState);
     }
 
@@ -1518,6 +1535,7 @@
       this.ui.victoryTime.textContent = formatted;
       this.ui.gameoverTime.textContent = formatted;
       this.updateSunlightHud();
+      this.updateSharpnessHud();
     }
 
     startLoop() {
@@ -1605,6 +1623,7 @@
       }
 
       this.updateLightNetwork(dt);
+      this.updateSilhouetteSystem(dt);
 
       if (this.state === GameState.PLAYING) {
         this.updateContextualBanner();
@@ -1675,6 +1694,7 @@
       this.lightNetwork.sunOrigin.y = s.y;
 
       this.updateSunlightHud();
+      this.updateSharpnessHud();
     }
 
     /** Updates the real-time sunlight countdown timer and progress bar in the HUD. */
@@ -1733,6 +1753,57 @@
     /** Calculates the rounded iris aperture opening percentage (0..100) for an obelisk. */
     calculateOpeningPercentage(iob) {
       return Math.round(clamp(iob.displayOpen, 0, 1) * 100);
+    }
+
+    /** Calculates projected silhouette opening, light-direction offset, and sharpness %. */
+    updateSilhouetteSystem(dt) {
+      const [node1, node2] = this.interactiveObelisks;
+      if (!node1 || !node2) {
+        return;
+      }
+
+      const sil = this.silhouette;
+      const angDiff1 = Math.abs(((node1.displayRotation - node1.targetRotation + 540) % 360) - 180) / 180;
+      const angDiff2 = Math.abs(((node2.displayRotation - node2.targetRotation + 540) % 360) - 180) / 180;
+      const align1 = clamp(1 - angDiff1 * 1.4, 0.15, 1);
+      const align2 = clamp(1 - angDiff2 * 1.4, 0.15, 1);
+      const alignmentFactor = align1 * (this.lightNetwork.relayActive ? align2 : 0.35);
+
+      const avgOpen = (node1.displayOpen + node2.displayOpen) * 0.5;
+      const goalRadius = sil.targetRadius * (0.18 + 0.82 * avgOpen) * (0.35 + 0.65 * alignmentFactor);
+
+      // Light direction shifts silhouette off-center when sun dips or nodes are misaligned
+      const sunDirX = clamp((this.sunlight.x - COURT_BOUNDS.centerX) / 500, -1, 1);
+      const sunDirY = clamp((this.sunlight.y - 120) / 160, -1, 1);
+      const misalignSkew = 1 - alignmentFactor;
+      const goalOffX = (sunDirX * 14 + (node2.displayRotation - node2.targetRotation) * 0.04) * misalignSkew;
+      const goalOffY = (sunDirY * 10 + (node1.displayRotation - node1.targetRotation) * 0.03) * misalignSkew;
+
+      const damp = 1 - Math.exp(-8 * dt);
+      sil.projectedRadius = lerp(sil.projectedRadius, goalRadius, damp);
+      sil.offsetX = lerp(sil.offsetX, goalOffX, damp);
+      sil.offsetY = lerp(sil.offsetY, goalOffY, damp);
+
+      const focusScore = clamp(((node1.displayFocus + node2.displayFocus) * 0.5) / 0.85, 0, 1);
+      const sizeMatch = 1 - clamp(Math.abs(sil.projectedRadius - sil.targetRadius) / sil.targetRadius, 0, 1);
+      const sunFactor = 0.75 + 0.25 * this.sunlight.brightness;
+      const rawSharpness = alignmentFactor * (0.45 * focusScore + 0.55 * sizeMatch) * sunFactor;
+
+      sil.sharpness = lerp(sil.sharpness, clamp(rawSharpness, 0, 1), damp);
+      sil.sharpnessPercent = Math.round(sil.sharpness * 100);
+      sil.penumbraWidth = lerp(20, 1.5, sil.sharpness);
+
+      this.updateSharpnessHud();
+    }
+
+    /** Updates the real-time sharpness percentage readout in the HUD. */
+    updateSharpnessHud() {
+      if (!this.ui.hudSharpness) {
+        return;
+      }
+      const pct = this.silhouette ? this.silhouette.sharpnessPercent : 0;
+      this.ui.hudSharpness.textContent = `${pct}%`;
+      this.ui.hudSharpness.classList.toggle("sharp", pct >= 80);
     }
 
     /** Updates the Two-Node Light Network: Sun -> Node 1 -> Node 2 -> Central Projection Screen. */
@@ -2508,9 +2579,9 @@
       ctx.lineWidth = 3;
       ctx.stroke();
 
-      // Inner recessed aperture pit
+      // Inner recessed sandstone projection screen disc
       const pitGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, 94);
-      pitGrad.addColorStop(0, "#191009");
+      pitGrad.addColorStop(0, "#3d2a18");
       pitGrad.addColorStop(0.75, "#2b1c11");
       pitGrad.addColorStop(1, "#49311c");
       ctx.fillStyle = pitGrad;
@@ -2543,62 +2614,124 @@
         ctx.restore();
       }
 
-      // Central solar-glyph aperture core glow + Phase 7 Central Projection Screen
-      const proj = this.lightNetwork.chargeProgress;
-      const corePulse = 0.78 + 0.22 * Math.sin(this.ambientClock * 2.8);
-      const coreRadius = 42 + proj * 52;
-      const coreGlow = ctx.createRadialGradient(0, 0, 2, 0, 0, coreRadius);
-      coreGlow.addColorStop(0, proj > 0.2 ? "#b6fff0" : palette.core);
-      coreGlow.addColorStop(0.38, proj > 0.2 ? "rgba(73, 227, 198, 0.72)" : palette.glow);
-      coreGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+      // Phase 9: Dynamic Shadow & Silhouette Projection + Target Comparison + Sharpness Feedback
+      this.drawCentralSilhouetteScreen(ctx, palette);
 
-      ctx.globalAlpha = clamp(palette.intensity * corePulse + proj * 0.45, 0, 1);
-      ctx.fillStyle = coreGlow;
+      ctx.restore();
+    }
+
+    /**
+     * Renders the shadow mask, dynamic projected silhouette opening, target comparison
+     * stencil, and sharpness feedback on the central sandstone screen.
+     */
+    drawCentralSilhouetteScreen(ctx, palette) {
+      const sil = this.silhouette;
+      const proj = this.lightNetwork.chargeProgress;
+      const sharp = sil.sharpness;
+      const isCrisp = sil.sharpnessPercent >= 80;
+      const screenRadius = 86;
+
+      ctx.save();
       ctx.beginPath();
-      ctx.arc(0, 0, coreRadius, 0, Math.PI * 2);
+      ctx.arc(0, 0, screenRadius, 0, Math.PI * 2);
+      ctx.clip();
+
+      // 1. Soft shadow mask covering the outer sandstone projection screen
+      ctx.fillStyle = `rgba(12, 7, 4, ${0.72 - proj * 0.16})`;
+      ctx.fillRect(-screenRadius, -screenRadius, screenRadius * 2, screenRadius * 2);
+
+      // 2. Dynamic Projected Silhouette Opening (lit center + penumbra blur)
+      const projR = Math.max(4, sil.projectedRadius);
+      const px = sil.offsetX;
+      const py = sil.offsetY;
+
+      // Soft penumbra shadow/light falloff proportional to sharpness
+      const penumbra = ctx.createRadialGradient(
+        px,
+        py,
+        Math.max(1, projR - sil.penumbraWidth * 0.45),
+        px,
+        py,
+        projR + sil.penumbraWidth
+      );
+      const litColor = isCrisp ? "132, 255, 229" : "245, 202, 118";
+      penumbra.addColorStop(0, `rgba(${litColor}, ${0.35 + sharp * 0.55})`);
+      penumbra.addColorStop(0.55, `rgba(${litColor}, ${0.14 + sharp * 0.25})`);
+      penumbra.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = penumbra;
+      ctx.beginPath();
+      ctx.arc(px, py, projR + sil.penumbraWidth, 0, Math.PI * 2);
       ctx.fill();
 
-      // Holographic Central Projection Screen mandala when both nodes align
-      if (proj > 0.02) {
-        ctx.save();
-        ctx.globalAlpha = proj * 0.9;
-        ctx.strokeStyle = "#8fffe9";
-        ctx.lineWidth = 1.8;
-        ctx.rotate(-this.ambientClock * 0.45);
-        ctx.beginPath();
-        ctx.arc(0, 0, 62 * proj, 0, Math.PI * 2);
-        ctx.stroke();
+      // Crisp octagonal projected silhouette aperture edge
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(this.apertureRings[2].angle * 0.35);
+      ctx.strokeStyle = isCrisp ? "#8fffe9" : "#f2cb6e";
+      ctx.shadowColor = isCrisp ? "#49e3c6" : "#f2cb6e";
+      ctx.shadowBlur = isCrisp ? 14 : 4;
+      ctx.globalAlpha = 0.35 + sharp * 0.65;
+      ctx.lineWidth = isCrisp ? 2.4 : 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i * Math.PI) / 4;
+        const vx = Math.cos(a) * projR;
+        const vy = Math.sin(a) * projR;
+        if (i === 0) ctx.moveTo(vx, vy);
+        else ctx.lineTo(vx, vy);
+      }
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
 
-        // Projected 6-pointed solar-glyph star on the central screen
+      // 3. Target Comparison Silhouette (carved reference octagon + dashed ring)
+      ctx.save();
+      ctx.setLineDash([6, 5]);
+      ctx.strokeStyle = isCrisp ? "#49e3c6" : "rgba(244, 223, 186, 0.58)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i * Math.PI) / 4;
+        const vx = Math.cos(a) * sil.targetRadius;
+        const vy = Math.sin(a) * sil.targetRadius;
+        if (i === 0) ctx.moveTo(vx, vy);
+        else ctx.lineTo(vx, vy);
+      }
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+
+      // 4. Holographic star projection when network is locked
+      if (proj > 0.04) {
+        ctx.save();
+        ctx.globalAlpha = proj * 0.85;
+        ctx.strokeStyle = "#9effed";
+        ctx.lineWidth = 1.6;
+        ctx.rotate(-this.ambientClock * 0.45);
         ctx.beginPath();
         for (let i = 0; i < 6; i += 1) {
           const a = (i * Math.PI) / 3;
           const b = a + (Math.PI * 2) / 3;
-          ctx.moveTo(Math.cos(a) * 56 * proj, Math.sin(a) * 56 * proj);
-          ctx.lineTo(Math.cos(b) * 56 * proj, Math.sin(b) * 56 * proj);
+          ctx.moveTo(Math.cos(a) * 50 * proj, Math.sin(a) * 50 * proj);
+          ctx.lineTo(Math.cos(b) * 50 * proj, Math.sin(b) * 50 * proj);
         }
         ctx.stroke();
         ctx.restore();
       }
 
-      // Octagonal engraved core glyph
-      ctx.globalAlpha = 0.88;
-      ctx.strokeStyle = proj > 0.5 ? "#9efff0" : palette.core;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      for (let i = 0; i < 8; i += 1) {
-        const a = (i * Math.PI) / 4 + this.apertureRings[2].angle * 0.5;
-        const r = i % 2 === 0 ? 20 : 11;
-        const px = Math.cos(a) * r;
-        const py = Math.sin(a) * r;
-        if (i === 0) {
-          ctx.moveTo(px, py);
-        } else {
-          ctx.lineTo(px, py);
-        }
-      }
-      ctx.closePath();
+      // 5. Sharpness % visual feedback pill at bottom of the central screen
+      ctx.fillStyle = "rgba(18, 11, 7, 0.84)";
+      ctx.strokeStyle = isCrisp ? "#49e3c6" : "rgba(223, 184, 122, 0.5)";
+      ctx.lineWidth = 1.2;
+      drawRoundedRect(ctx, -44, 62, 88, 17, 4);
+      ctx.fill();
       ctx.stroke();
+
+      ctx.fillStyle = isCrisp ? "#8fffe9" : "#f4dfba";
+      ctx.font = 'bold 9.5px "Segoe UI", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`SHARP ${sil.sharpnessPercent}%`, 0, 71);
 
       ctx.restore();
     }

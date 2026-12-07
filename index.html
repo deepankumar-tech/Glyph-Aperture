@@ -20,6 +20,8 @@
         <div class="hud-cluster hud-center">
           <span class="hud-label">STATE</span>
           <span id="hud-state-badge" class="hud-badge">PLAYING</span>
+          <span class="hud-label hud-sep">SHARPNESS</span>
+          <span id="hud-sharpness" class="hud-value hud-sharpness">0%</span>
         </div>
         <div class="hud-cluster hud-right">
           <span class="hud-label">SUNLIGHT</span>
@@ -43,9 +45,9 @@
         </span>
       </div>
 
-      <!-- Phase 8 Dynamic Sunlight Controls Bar (subtle bottom bar during PLAYING) -->
-      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 8 Dynamic Sunlight Controls">
-        <span class="phase-tag">PHASE 8 · SUNLIGHT</span>
+      <!-- Phase 9 Shadow & Silhouette Controls Bar (subtle bottom bar during PLAYING) -->
+      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 9 Silhouette Controls">
+        <span class="phase-tag">PHASE 9 · SILHOUETTE</span>
         <span class="phase-hint">[WASD/Arrows] Move · [Space] Rotate Node · [Q / E] Focus Iris · [C] Colliders</span>
         <div class="phase-actions">
           <button id="btn-toggle-debug" class="mini-btn" type="button" aria-pressed="false">Colliders</button>
@@ -58,10 +60,10 @@
       <section id="overlay-menu" class="overlay active" role="dialog" aria-labelledby="menu-title">
         <div class="tablet-card">
           <div class="tablet-emblem" aria-hidden="true">◈</div>
-          <p class="tablet-kicker">PHASE VIII · DYNAMIC SUNLIGHT</p>
+          <p class="tablet-kicker">PHASE IX · SHADOW & SILHOUETTE</p>
           <h1 id="menu-title" class="tablet-title">GLYPH APERTURE CONTROL</h1>
           <p class="tablet-subtitle">
-            Align Node 1 and Node 2 before the desert sun descends from golden daylight into deep orange sunset.
+            Align Node 1 and Node 2 and focus their iris apertures to project a razor-sharp silhouette matching the central sandstone target stencil before sunset.
           </p>
           <div class="tablet-actions">
             <button id="btn-start" class="stone-btn primary" type="button">ENTER THE COURT</button>
