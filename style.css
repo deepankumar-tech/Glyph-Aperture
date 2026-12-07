@@ -68,18 +68,19 @@ body {
 /* HUD */
 .hud {
   position: absolute;
-  top: 12px;
+  top: 10px;
   left: 14px;
   right: 14px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 14px;
-  background: linear-gradient(180deg, rgba(28, 18, 11, 0.86), rgba(18, 11, 7, 0.76));
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 12px;
+  background: linear-gradient(180deg, rgba(28, 18, 11, 0.9), rgba(16, 10, 6, 0.82));
   border: 1px solid var(--border-gold);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 224, 175, 0.08);
   border-radius: 8px;
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(5px);
   pointer-events: auto;
   z-index: 10;
   transition: opacity 180ms ease;
@@ -88,6 +89,95 @@ body {
 .hud.hidden {
   opacity: 0;
   pointer-events: none;
+}
+
+.hud-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.hud-row-telemetry {
+  padding-top: 6px;
+  border-top: 1px solid rgba(223, 184, 122, 0.16);
+  gap: 12px;
+}
+
+.hud-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.hud-stack-right {
+  align-items: flex-end;
+}
+
+.hud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(14, 9, 5, 0.55);
+  border: 1px solid rgba(223, 184, 122, 0.18);
+}
+
+.telemetry-item {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 10px;
+  border-radius: 5px;
+  background: rgba(12, 8, 5, 0.5);
+  border: 1px solid rgba(223, 184, 122, 0.14);
+  min-width: 0;
+}
+
+.telemetry-value {
+  font-family: var(--font-display);
+  font-size: 0.76rem;
+  letter-spacing: 0.05em;
+  color: var(--sand-cream);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.telemetry-value.aligned {
+  color: var(--glyph-teal);
+}
+
+.telemetry-value.tuning {
+  color: var(--sand-gold);
+}
+
+.hud-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.icon-btn {
+  padding: 5px 8px;
+  min-width: 30px;
+  text-align: center;
+}
+
+.icon-btn.muted {
+  color: var(--sand-muted);
+  border-color: rgba(223, 184, 122, 0.22);
+  opacity: 0.72;
+}
+
+.primary-hud {
+  border-color: rgba(223, 184, 122, 0.55);
+  background: rgba(223, 184, 122, 0.14);
+  color: var(--sand-gold);
 }
 
 .hud-cluster {
@@ -321,7 +411,7 @@ body {
 /* Contextual Interaction Banner */
 .context-banner {
   position: absolute;
-  top: 58px;
+  top: 96px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -811,9 +901,93 @@ kbd {
   font-size: 0.7rem;
 }
 
+/* Settings Modal */
+.settings-card {
+  max-width: 520px;
+  text-align: left;
+}
+
+.settings-card .tablet-kicker,
+.settings-card .tablet-title {
+  text-align: center;
+}
+
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 14px 0 18px;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: rgba(14, 9, 5, 0.62);
+  border: 1px solid rgba(223, 184, 122, 0.2);
+}
+
+.setting-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.setting-title {
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  color: var(--sand-cream);
+}
+
+.setting-desc {
+  font-size: 0.72rem;
+  color: var(--sand-muted);
+}
+
+.setting-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.setting-control input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--glyph-teal);
+  cursor: pointer;
+}
+
+.setting-range {
+  width: 110px;
+  accent-color: var(--sand-gold);
+  cursor: pointer;
+}
+
+.setting-range-value {
+  font-family: var(--font-display);
+  font-size: 0.76rem;
+  color: var(--sand-gold);
+  min-width: 36px;
+  text-align: right;
+}
+
 @media (max-width: 1100px) {
   .hud-cluster:first-child {
     display: none;
+  }
+
+  .hud-row-telemetry {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .telemetry-item {
+    flex: 1 1 45%;
   }
 
   .phase-controls {

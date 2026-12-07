@@ -11,34 +11,79 @@
     <div id="stage-frame">
       <canvas id="game-canvas" width="1280" height="720"></canvas>
 
-      <!-- Top HUD (visible during active states) -->
+      <!-- Top Ancient-Stone HUD (visible during PLAYING and PAUSED) -->
       <header id="hud" class="hud hidden" aria-live="polite">
-        <div class="hud-cluster">
-          <span class="hud-label">SANCTUM</span>
-          <span class="hud-value">OBELISK TERRACE</span>
-        </div>
-        <div class="hud-cluster hud-center">
-          <span class="hud-label">STATE</span>
-          <span id="hud-state-badge" class="hud-badge">PLAYING</span>
-          <span class="hud-label hud-sep">SHARPNESS</span>
-          <span id="hud-sharpness" class="hud-value hud-sharpness">0%</span>
-          <span class="hud-label hud-sep">WIND</span>
-          <span id="hud-wind" class="hud-value hud-wind">→ CALM</span>
-          <span class="hud-label hud-sep">TIDE</span>
-          <span id="hud-tide" class="hud-value hud-tide" aria-label="Tide state and water level">↘ EBB 14% · 18s</span>
-        </div>
-        <div class="hud-cluster hud-right">
-          <span class="hud-label">SUNLIGHT</span>
-          <div class="sun-meter" aria-label="Sunlight Countdown and Environmental Visibility">
-            <span id="hud-sunlight" class="hud-value">01:30</span>
-            <div class="sun-track"><div id="hud-sun-bar" class="sun-fill"></div></div>
-            <span id="hud-environment" class="hud-value hud-environment" aria-label="Environmental visibility">CLR 96%</span>
+        <div class="hud-row hud-row-main">
+          <div class="hud-cluster">
+            <span class="hud-crest" aria-hidden="true">◈</span>
+            <div class="hud-stack">
+              <span class="hud-label">SANCTUM</span>
+              <span class="hud-value">OBELISK TERRACE</span>
+            </div>
+            <span id="hud-state-badge" class="hud-badge">PLAYING</span>
           </div>
-          <span class="hud-label hud-sep">ELAPSED</span>
-          <span id="hud-timer" class="hud-value">00:00</span>
-          <button id="btn-pause-hud" class="hud-btn" type="button" title="Pause (P / Esc)">
-            PAUSE
-          </button>
+
+          <div class="hud-cluster hud-center">
+            <div class="hud-pill">
+              <span class="hud-label">SUNLIGHT</span>
+              <div class="sun-meter" aria-label="Sunlight Countdown and Environmental Visibility">
+                <span id="hud-sunlight" class="hud-value">01:30</span>
+                <div class="sun-track"><div id="hud-sun-bar" class="sun-fill"></div></div>
+              </div>
+              <span id="hud-environment" class="hud-value hud-environment" aria-label="Environmental visibility">CLR 96%</span>
+            </div>
+
+            <div class="hud-pill">
+              <span class="hud-label">WIND</span>
+              <span id="hud-wind" class="hud-value hud-wind">→ CALM</span>
+            </div>
+
+            <div class="hud-pill">
+              <span class="hud-label">TIDE</span>
+              <span id="hud-tide" class="hud-value hud-tide" aria-label="Tide state and water level">↘ EBB 14% · 18s</span>
+            </div>
+          </div>
+
+          <div class="hud-cluster hud-right">
+            <div class="hud-stack hud-stack-right">
+              <span class="hud-label">ELAPSED</span>
+              <span id="hud-timer" class="hud-value">00:00</span>
+            </div>
+            <div class="hud-btn-group">
+              <button id="btn-sound-hud" class="hud-btn icon-btn" type="button" title="Toggle Sound (M)" aria-pressed="true">
+                🔊
+              </button>
+              <button id="btn-settings-hud" class="hud-btn icon-btn" type="button" title="Settings">
+                ⚙
+              </button>
+              <button id="btn-restart-hud" class="hud-btn" type="button" title="Restart (R)">
+                RESTART
+              </button>
+              <button id="btn-pause-hud" class="hud-btn primary-hud" type="button" title="Pause / Resume (P / Esc)">
+                PAUSE
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 2: Node Aperture Alignments, Silhouette Sharpness, and Glyph Progress -->
+        <div class="hud-row hud-row-telemetry">
+          <div class="telemetry-item">
+            <span class="hud-label">NODE 1 · WEST</span>
+            <span id="hud-node1" class="telemetry-value">0°/90° · 25% · TUNING</span>
+          </div>
+          <div class="telemetry-item">
+            <span class="hud-label">NODE 2 · EAST</span>
+            <span id="hud-node2" class="telemetry-value">0°/270° · 25% · DORMANT</span>
+          </div>
+          <div class="telemetry-item">
+            <span class="hud-label">SHARPNESS</span>
+            <span id="hud-sharpness" class="hud-value hud-sharpness">0%</span>
+          </div>
+          <div class="telemetry-item">
+            <span class="hud-label">GLYPHS</span>
+            <span id="hud-glyph-progress" class="telemetry-value">0/4 FOUND · 0/4</span>
+          </div>
         </div>
       </header>
 
@@ -103,10 +148,10 @@
         <p id="challenge-score" class="challenge-score">ALIGNMENT SCORE —</p>
       </aside>
 
-      <!-- Phase 16 controls for the ordered challenge -->
-      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 16 Challenge Controls">
-        <span class="phase-tag">PHASE 16 · ALIGNMENT</span>
-        <span class="phase-hint">Move WASD · Dial Space · Focus Q/E · Wind Z/X · Capture F · Leap Shift · Glyphs 1–4</span>
+      <!-- Phase 17 Polished Ancient-Stone HUD & Controls Bar -->
+      <aside id="phase-controls" class="phase-controls hidden" aria-label="Sanctum Controls">
+        <span class="phase-tag">SANCTUM HUD</span>
+        <span class="phase-hint">Move WASD · Dial Space · Focus Q/E · Wind Z/X · Capture F · Glyphs 1–4 · Sound M</span>
         <div class="phase-actions">
           <button id="btn-toggle-debug" class="mini-btn" type="button" aria-pressed="false">Colliders</button>
           <button id="btn-preview-victory" class="mini-btn" type="button">Victory</button>
@@ -118,13 +163,14 @@
       <section id="overlay-menu" class="overlay active" role="dialog" aria-labelledby="menu-title">
         <div class="tablet-card">
           <div class="tablet-emblem" aria-hidden="true">◈</div>
-          <p class="tablet-kicker">PHASE XVI · SILHOUETTE CHALLENGE</p>
+          <p class="tablet-kicker">PHASE XVII · SANCTUM INTERFACE</p>
           <h1 id="menu-title" class="tablet-title">GLYPH APERTURE CONTROL</h1>
           <p class="tablet-subtitle">
             In order: activate and focus the West obelisk, align and focus the East, wait for the flood relay, trim wind with Z/X, then press F when the centered silhouette matches its target. Capture is scored; complete the glyph sequence to win.
           </p>
           <div class="tablet-actions">
             <button id="btn-start" class="stone-btn primary" type="button">ENTER THE COURT</button>
+            <button id="btn-settings-menu" class="stone-btn ghost" type="button">SETTINGS</button>
           </div>
           <p class="tablet-controls">Press <kbd>Enter</kbd> or <kbd>Space</kbd> to begin</p>
         </div>
@@ -139,9 +185,64 @@
           <div class="tablet-actions">
             <button id="btn-resume" class="stone-btn primary" type="button">RESUME</button>
             <button id="btn-restart-paused" class="stone-btn" type="button">RESTART</button>
+            <button id="btn-settings-paused" class="stone-btn" type="button">SETTINGS</button>
             <button id="btn-menu-paused" class="stone-btn ghost" type="button">MAIN MENU</button>
           </div>
           <p class="tablet-controls">Press <kbd>P</kbd> or <kbd>Esc</kbd> to resume</p>
+        </div>
+      </section>
+
+      <!-- SETTINGS Overlay -->
+      <section id="overlay-settings" class="overlay" role="dialog" aria-labelledby="settings-title" aria-hidden="true">
+        <div class="tablet-card settings-card">
+          <p class="tablet-kicker">SANCTUM CONFIGURATION</p>
+          <h2 id="settings-title" class="tablet-title">SETTINGS</h2>
+
+          <div class="settings-list">
+            <label class="setting-row">
+              <span class="setting-info">
+                <strong>Sound Effects</strong>
+                <small>Ancient stone clicks, chimes &amp; solar resonance</small>
+              </span>
+              <input id="setting-sound" type="checkbox" checked />
+            </label>
+
+            <label class="setting-row">
+              <span class="setting-info">
+                <strong>Master Volume</strong>
+                <small id="setting-volume-label">70%</small>
+              </span>
+              <input id="setting-volume" type="range" min="0" max="100" value="70" />
+            </label>
+
+            <label class="setting-row">
+              <span class="setting-info">
+                <strong>Camera Parallax</strong>
+                <small>Subtle depth shift on cursor movement</small>
+              </span>
+              <input id="setting-parallax" type="checkbox" checked />
+            </label>
+
+            <label class="setting-row">
+              <span class="setting-info">
+                <strong>Reduced Sand Particles</strong>
+                <small>Lower particle density during desert gusts</small>
+              </span>
+              <input id="setting-reduced-particles" type="checkbox" />
+            </label>
+
+            <label class="setting-row">
+              <span class="setting-info">
+                <strong>Collider Debug Overlay</strong>
+                <small>Visualize walls, platforms &amp; trigger zones [C]</small>
+              </span>
+              <input id="setting-colliders" type="checkbox" />
+            </label>
+          </div>
+
+          <div class="tablet-actions">
+            <button id="btn-close-settings" class="stone-btn primary" type="button">DONE</button>
+          </div>
         </div>
       </section>
 

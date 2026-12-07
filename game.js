@@ -234,6 +234,104 @@
     };
   }
 
+  /** Procedural Web Audio synthesizer for ancient-stone UI and mechanism feedback. */
+  class SoundController {
+    constructor(settings) {
+      this.settings = settings;
+      this.ctx = null;
+      this.lastIrisTick = 0;
+    }
+
+    ensureContext() {
+      if (!this.settings.soundEnabled || this.settings.volume <= 0) {
+        return null;
+      }
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) {
+          return null;
+        }
+        this.ctx = new AudioCtx();
+      }
+      if (this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    }
+
+    playTone({ freq = 440, endFreq = null, duration = 0.12, type = "sine", gain = 0.16, delay = 0 } = {}) {
+      const ctx = this.ensureContext();
+      if (!ctx) {
+        return;
+      }
+      const now = ctx.currentTime + delay;
+      const masterGain = clamp(this.settings.volume, 0, 1);
+      const peak = Math.max(0.0001, gain * masterGain);
+
+      const osc = ctx.createOscillator();
+      const amp = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq !== null && endFreq > 0) {
+        osc.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
+      }
+
+      amp.gain.setValueAtTime(0.0001, now);
+      amp.gain.linearRampToValueAtTime(peak, now + 0.012);
+      amp.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      osc.connect(amp);
+      amp.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    }
+
+    playDialClick() {
+      this.playTone({ freq: 155, endFreq: 88, duration: 0.08, type: "triangle", gain: 0.22 });
+    }
+
+    playIrisTick() {
+      const now = performance.now();
+      if (now - this.lastIrisTick < 70) {
+        return;
+      }
+      this.lastIrisTick = now;
+      this.playTone({ freq: 440, endFreq: 370, duration: 0.04, type: "sine", gain: 0.09 });
+    }
+
+    playFragmentPickup() {
+      this.playTone({ freq: 587.33, endFreq: 880, duration: 0.16, type: "sine", gain: 0.18 });
+    }
+
+    playGlyphChime(stepIndex = 0) {
+      const notes = [392, 440, 523.25, 659.25];
+      const base = notes[clamp(stepIndex, 0, notes.length - 1)];
+      this.playTone({ freq: base, endFreq: base * 1.25, duration: 0.2, type: "sine", gain: 0.2 });
+    }
+
+    playGlyphError() {
+      this.playTone({ freq: 185, endFreq: 115, duration: 0.22, type: "sawtooth", gain: 0.14 });
+    }
+
+    playCaptureSuccess() {
+      this.playTone({ freq: 440, duration: 0.22, type: "triangle", gain: 0.16, delay: 0 });
+      this.playTone({ freq: 554.37, duration: 0.24, type: "triangle", gain: 0.15, delay: 0.06 });
+      this.playTone({ freq: 659.25, duration: 0.3, type: "triangle", gain: 0.16, delay: 0.12 });
+    }
+
+    playStateCue(state) {
+      if (state === GameState.PAUSED) {
+        this.playTone({ freq: 330, endFreq: 247, duration: 0.14, type: "sine", gain: 0.12 });
+      } else if (state === GameState.VICTORY) {
+        this.playTone({ freq: 523.25, duration: 0.2, type: "triangle", gain: 0.16, delay: 0 });
+        this.playTone({ freq: 659.25, duration: 0.22, type: "triangle", gain: 0.16, delay: 0.09 });
+        this.playTone({ freq: 783.99, duration: 0.36, type: "triangle", gain: 0.18, delay: 0.18 });
+      } else if (state === GameState.GAME_OVER) {
+        this.playTone({ freq: 247, endFreq: 165, duration: 0.32, type: "triangle", gain: 0.16 });
+      }
+    }
+  }
+
   /**
    * Single-screen 2D canvas engine for Glyph Aperture Control.
    * Phase 2 renders a multi-layered sandstone temple overlooking distant desert
@@ -257,6 +355,20 @@
         hudTimer: document.getElementById("hud-timer"),
         hudSunlight: document.getElementById("hud-sunlight"),
         hudSunBar: document.getElementById("hud-sun-bar"),
+        hudNode1: document.getElementById("hud-node1"),
+        hudNode2: document.getElementById("hud-node2"),
+        hudGlyphProgress: document.getElementById("hud-glyph-progress"),
+        btnSoundHud: document.getElementById("btn-sound-hud"),
+        btnSettingsHud: document.getElementById("btn-settings-hud"),
+        btnRestartHud: document.getElementById("btn-restart-hud"),
+        btnPauseHud: document.getElementById("btn-pause-hud"),
+        settingsOverlay: document.getElementById("overlay-settings"),
+        settingSound: document.getElementById("setting-sound"),
+        settingVolume: document.getElementById("setting-volume"),
+        settingVolumeLabel: document.getElementById("setting-volume-label"),
+        settingParallax: document.getElementById("setting-parallax"),
+        settingReducedParticles: document.getElementById("setting-reduced-particles"),
+        settingColliders: document.getElementById("setting-colliders"),
         phaseControls: document.getElementById("phase-controls"),
         glyphHud: document.getElementById("glyph-puzzle-hud"),
         challengeHud: document.getElementById("silhouette-challenge-hud"),
@@ -290,6 +402,10 @@
       this.ambientClock = 0;
       this.elapsedPlayTime = 0;
       this.stateFlash = 0;
+      this.settings = this.loadSettings();
+      this.sound = new SoundController(this.settings);
+      this.settingsOpen = false;
+      this.wasPlayingBeforeSettings = false;
 
       // Single-screen camera subtle parallax state (normalized -1..1)
       this.pointerTarget = { x: 0, y: 0, active: false };
@@ -337,6 +453,7 @@
       this.buildStaticTempleCourt();
 
       this.bindEvents();
+      this.applySettingsToUi();
       this.resizeCanvas();
       this.initGame(GameState.MENU);
       this.startLoop();
@@ -1645,6 +1762,57 @@
       document.getElementById("btn-start").addEventListener("click", () => {
         this.initGame(GameState.PLAYING);
       });
+      document.getElementById("btn-sound-hud").addEventListener("click", () => {
+        this.toggleSound();
+      });
+      document.getElementById("btn-settings-hud").addEventListener("click", () => {
+        this.openSettings();
+      });
+      document.getElementById("btn-restart-hud").addEventListener("click", () => {
+        this.initGame(GameState.PLAYING);
+      });
+      document.getElementById("btn-settings-menu").addEventListener("click", () => {
+        this.openSettings();
+      });
+      document.getElementById("btn-settings-paused").addEventListener("click", () => {
+        this.openSettings();
+      });
+      document.getElementById("btn-close-settings").addEventListener("click", () => {
+        this.closeSettings();
+      });
+      if (this.ui.settingSound) {
+        this.ui.settingSound.addEventListener("change", (event) => {
+          this.settings.soundEnabled = Boolean(event.target.checked);
+          this.saveSettings();
+          this.applySettingsToUi();
+        });
+      }
+      if (this.ui.settingVolume) {
+        this.ui.settingVolume.addEventListener("input", (event) => {
+          this.settings.volume = clamp(Number(event.target.value) / 100, 0, 1);
+          this.saveSettings();
+          this.applySettingsToUi();
+        });
+      }
+      if (this.ui.settingParallax) {
+        this.ui.settingParallax.addEventListener("change", (event) => {
+          this.settings.parallaxEnabled = Boolean(event.target.checked);
+          this.saveSettings();
+        });
+      }
+      if (this.ui.settingReducedParticles) {
+        this.ui.settingReducedParticles.addEventListener("change", (event) => {
+          this.settings.reducedParticles = Boolean(event.target.checked);
+          this.saveSettings();
+        });
+      }
+      if (this.ui.settingColliders) {
+        this.ui.settingColliders.addEventListener("change", (event) => {
+          if (Boolean(event.target.checked) !== this.debugColliders) {
+            this.toggleColliderDebug();
+          }
+        });
+      }
       document.getElementById("btn-pause-hud").addEventListener("click", () => {
         if (this.state === GameState.PLAYING) {
           this.setState(GameState.PAUSED);
@@ -1710,8 +1878,20 @@
           event.preventDefault();
         }
 
+        if (this.settingsOpen) {
+          if (key === "escape") {
+            this.closeSettings();
+          }
+          return;
+        }
+
         if (this.state === GameState.MENU && (key === "enter" || key === " ")) {
           this.initGame(GameState.PLAYING);
+          return;
+        }
+
+        if (key === "m" && !event.repeat && this.state !== GameState.VICTORY && this.state !== GameState.GAME_OVER) {
+          this.toggleSound();
           return;
         }
 
@@ -1854,6 +2034,7 @@
       this.updateEnvironmentalReadiness();
       this.updateSunlightHud();
       this.updateSharpnessHud();
+      this.updateNodeAlignmentHud();
       this.updateGlyphPuzzleHud();
       this.updateSilhouetteChallengeHud();
       this.updateWindHud();
@@ -1868,8 +2049,12 @@
         return;
       }
 
+      const prevState = this.state;
       this.state = nextState;
       this.stateFlash = 1;
+      if (prevState !== nextState && (nextState === GameState.PAUSED || nextState === GameState.VICTORY || nextState === GameState.GAME_OVER)) {
+        this.sound.playStateCue(nextState);
+      }
       if (nextState !== GameState.PLAYING) {
         this.keysDown.clear();
       } else if (document.activeElement instanceof HTMLElement) {
@@ -1896,6 +2081,9 @@
 
       this.ui.hudBadge.textContent = nextState;
       this.ui.hudBadge.classList.toggle("paused", nextState === GameState.PAUSED);
+      if (this.ui.btnPauseHud) {
+        this.ui.btnPauseHud.textContent = nextState === GameState.PAUSED ? "RESUME" : "PAUSE";
+      }
 
       const formatted = formatTime(this.elapsedPlayTime);
       this.ui.hudTimer.textContent = formatted;
@@ -1903,7 +2091,110 @@
       this.ui.gameoverTime.textContent = formatted;
       this.updateSunlightHud();
       this.updateSharpnessHud();
+      this.updateNodeAlignmentHud();
+      this.updateGlyphProgressHud();
       this.updateWindHud();
+    }
+
+    /** Loads persisted UI/audio settings from localStorage with safe defaults. */
+    loadSettings() {
+      const defaults = {
+        soundEnabled: true,
+        volume: 0.65,
+        parallaxEnabled: true,
+        reducedParticles: false,
+      };
+      try {
+        const raw = window.localStorage.getItem("glyph_aperture_settings");
+        if (!raw) {
+          return defaults;
+        }
+        const parsed = JSON.parse(raw);
+        return {
+          soundEnabled: typeof parsed.soundEnabled === "boolean" ? parsed.soundEnabled : defaults.soundEnabled,
+          volume: typeof parsed.volume === "number" ? clamp(parsed.volume, 0, 1) : defaults.volume,
+          parallaxEnabled: typeof parsed.parallaxEnabled === "boolean" ? parsed.parallaxEnabled : defaults.parallaxEnabled,
+          reducedParticles: typeof parsed.reducedParticles === "boolean" ? parsed.reducedParticles : defaults.reducedParticles,
+        };
+      } catch {
+        return defaults;
+      }
+    }
+
+    /** Persists settings to localStorage. */
+    saveSettings() {
+      try {
+        window.localStorage.setItem("glyph_aperture_settings", JSON.stringify(this.settings));
+      } catch {
+        // Ignore storage quota / privacy mode errors
+      }
+    }
+
+    /** Synchronizes settings controls and HUD sound button with current settings. */
+    applySettingsToUi() {
+      const soundOn = this.settings.soundEnabled && this.settings.volume > 0;
+      if (this.ui.btnSoundHud) {
+        this.ui.btnSoundHud.textContent = soundOn ? "🔊" : "🔇";
+        this.ui.btnSoundHud.classList.toggle("muted", !soundOn);
+        this.ui.btnSoundHud.setAttribute("aria-pressed", String(soundOn));
+      }
+      if (this.ui.settingSound) {
+        this.ui.settingSound.checked = this.settings.soundEnabled;
+      }
+      if (this.ui.settingVolume) {
+        this.ui.settingVolume.value = String(Math.round(this.settings.volume * 100));
+      }
+      if (this.ui.settingVolumeLabel) {
+        this.ui.settingVolumeLabel.textContent = `${Math.round(this.settings.volume * 100)}%`;
+      }
+      if (this.ui.settingParallax) {
+        this.ui.settingParallax.checked = this.settings.parallaxEnabled;
+      }
+      if (this.ui.settingReducedParticles) {
+        this.ui.settingReducedParticles.checked = this.settings.reducedParticles;
+      }
+      if (this.ui.settingColliders) {
+        this.ui.settingColliders.checked = this.debugColliders;
+      }
+    }
+
+    /** Toggles master sound on/off from HUD button or M key. */
+    toggleSound() {
+      this.settings.soundEnabled = !this.settings.soundEnabled;
+      this.saveSettings();
+      this.applySettingsToUi();
+      if (this.settings.soundEnabled) {
+        this.sound.playDialClick();
+      }
+    }
+
+    /** Opens the settings modal, pausing active gameplay if needed. */
+    openSettings() {
+      if (!this.ui.settingsOverlay) {
+        return;
+      }
+      this.wasPlayingBeforeSettings = this.state === GameState.PLAYING;
+      if (this.wasPlayingBeforeSettings) {
+        this.setState(GameState.PAUSED);
+      }
+      this.settingsOpen = true;
+      this.applySettingsToUi();
+      this.ui.settingsOverlay.classList.add("active");
+      this.ui.settingsOverlay.setAttribute("aria-hidden", "false");
+    }
+
+    /** Closes the settings modal and resumes gameplay if it auto-paused. */
+    closeSettings() {
+      if (!this.ui.settingsOverlay) {
+        return;
+      }
+      this.settingsOpen = false;
+      this.ui.settingsOverlay.classList.remove("active");
+      this.ui.settingsOverlay.setAttribute("aria-hidden", "true");
+      if (this.wasPlayingBeforeSettings && this.state === GameState.PAUSED) {
+        this.setState(GameState.PLAYING);
+      }
+      this.wasPlayingBeforeSettings = false;
     }
 
     startLoop() {
@@ -1930,8 +2221,8 @@
       // Smoothly ease single-screen parallax even gently toward idle sway
       const idleX = Math.sin(this.ambientClock * 0.35) * 0.25;
       const idleY = Math.cos(this.ambientClock * 0.27) * 0.2;
-      const goalX = this.pointerTarget.active ? this.pointerTarget.x : idleX;
-      const goalY = this.pointerTarget.active ? this.pointerTarget.y : idleY;
+      const goalX = this.settings.parallaxEnabled ? (this.pointerTarget.active ? this.pointerTarget.x : idleX) : 0;
+      const goalY = this.settings.parallaxEnabled ? (this.pointerTarget.active ? this.pointerTarget.y : idleY) : 0;
       const damp = 1 - Math.exp(-5.5 * dt);
       this.parallax.x += (goalX - this.parallax.x) * damp;
       this.parallax.y += (goalY - this.parallax.y) * damp;
@@ -1997,6 +2288,7 @@
       }
 
       this.updateLightNetwork(dt);
+      this.updateNodeAlignmentHud();
       this.updateSilhouetteSystem(dt);
 
       if (this.state === GameState.PLAYING) {
@@ -2084,7 +2376,8 @@
       wind.effectiveIntensity = Math.min(1, wind.intensity + wind.gustFactor * 0.32);
 
       const pool = this.sandPool;
-      const targetCount = Math.round(120 + wind.intensity * 170 + wind.gustFactor * 60);
+      const baseCount = Math.round(120 + wind.intensity * 170 + wind.gustFactor * 60);
+      const targetCount = this.settings.reducedParticles ? Math.round(baseCount * 0.35) : baseCount;
       let activeCount = 0;
       for (const particle of pool.particles) {
         if (!particle.active) {
@@ -2679,9 +2972,11 @@
       if (issues.length > 0) {
         challenge.feedback = `CAPTURE REJECTED · ${issues.join(" · ")}`;
         challenge.feedbackTimer = 3;
+        this.sound.playGlyphError();
         this.updateSilhouetteChallengeHud();
         return false;
       }
+      this.sound.playCaptureSuccess();
 
       const sizeAccuracy = clamp(1 - radiusError / (sil.targetRadius * 0.25), 0, 1);
       const centerAccuracy = clamp(1 - centerError / 20, 0, 1);
@@ -2769,6 +3064,7 @@
       if (gp.errorFlash > 0) {
         gp.errorFlash = Math.max(0, gp.errorFlash - dt);
         if (gp.errorFlash === 0) {
+          this.sound.playFragmentPickup();
           this.updateGlyphPuzzleHud();
         }
       }
@@ -2803,6 +3099,7 @@
               isGlyph: true,
             });
           }
+          this.sound.playFragmentPickup();
           this.updateGlyphPuzzleHud();
         }
       }
@@ -2844,6 +3141,7 @@
       if (glyphType === expected) {
         gp.activatedSequence.push(glyphType);
         gp.errorFlash = 0;
+        this.sound.playGlyphChime(gp.activatedSequence.length - 1);
 
         this.interactPulses.push({
           x: COURT_BOUNDS.centerX,
@@ -2862,6 +3160,7 @@
         // Incorrect order resets activated sequence while preserving collected fragments
         gp.activatedSequence = [];
         gp.errorFlash = 0.85;
+        this.sound.playGlyphError();
       }
 
       this.updateGlyphPuzzleHud();
@@ -2903,6 +3202,41 @@
       } else {
         this.ui.glyphHudStatus.textContent = `${gp.activatedSequence.length}/4 ACTIVE`;
       }
+      this.updateGlyphProgressHud();
+    }
+
+    /** Updates the Phase 17 top-bar glyph activation progress readout. */
+    updateGlyphProgressHud() {
+      if (!this.ui.hudGlyphProgress || !this.glyphPuzzle) {
+        return;
+      }
+      const gp = this.glyphPuzzle;
+      const collectedCount = new Set(gp.fragments.filter((f) => f.collected).map((f) => f.type)).size;
+      const activeCount = gp.activatedSequence.length;
+      if (gp.solved) {
+        this.ui.hudGlyphProgress.textContent = "4/4 VALIDATED";
+      } else {
+        this.ui.hudGlyphProgress.textContent = `${collectedCount}/4 FOUND · ${activeCount}/4`;
+      }
+      this.ui.hudGlyphProgress.classList.toggle("aligned", gp.solved);
+      this.ui.hudGlyphProgress.classList.toggle("tuning", !gp.solved && collectedCount > 0);
+    }
+
+    /** Updates the Phase 17 Node 1 and Node 2 aperture alignment readouts in the HUD. */
+    updateNodeAlignmentHud() {
+      const [node1, node2] = this.interactiveObelisks || [];
+      const formatNode = (el, node) => {
+        if (!el || !node) {
+          return;
+        }
+        const pct = typeof node.openingPercent === "number" ? node.openingPercent : this.calculateOpeningPercentage(node);
+        el.textContent = `${Math.round(node.rotation)}°/${node.targetRotation}° · ${pct}% · ${node.status}`;
+        const aligned = node.status === "ALIGNED";
+        el.classList.toggle("aligned", aligned);
+        el.classList.toggle("tuning", !aligned && node.status === "TUNING");
+      };
+      formatNode(this.ui.hudNode1, node1);
+      formatNode(this.ui.hudNode2, node2);
     }
 
     /** Updates the real-time sharpness percentage readout in the HUD. */
@@ -2982,7 +3316,9 @@
       iob.focus = iob.apertureOpen;
       iob.irisRotation += rotDeltaDeg;
       iob.pulseBoost = Math.max(iob.pulseBoost, 0.35);
+      this.sound.playIrisTick();
       this.refreshObeliskStatus(iob);
+      this.updateNodeAlignmentHud();
       const challenge = this.silhouetteChallenge;
       if (challenge.stageIndex === 1 && iob.nodeIndex === 1 && iob.focus >= iob.requiredFocus) {
         challenge.stageIndex = 2;
@@ -3018,7 +3354,9 @@
     /** Rotates an interactive obelisk mechanism (+90°), updating its state and activation status. */
     interactWithObelisk(iob) {
       iob.rotation = (iob.rotation + 90) % 360;
+      this.sound.playDialClick();
       this.refreshObeliskStatus(iob);
+      this.updateNodeAlignmentHud();
       iob.pulseBoost = 1.0;
       const challenge = this.silhouetteChallenge;
       if (
@@ -3234,6 +3572,9 @@
       if (btn) {
         btn.classList.toggle("active", this.debugColliders);
         btn.setAttribute("aria-pressed", String(this.debugColliders));
+      }
+      if (this.ui.settingColliders) {
+        this.ui.settingColliders.checked = this.debugColliders;
       }
       if (document.activeElement instanceof HTMLElement && this.state === GameState.PLAYING) {
         document.activeElement.blur();
