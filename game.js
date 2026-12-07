@@ -310,6 +310,7 @@
       this.glyphPuzzle = this.createGlyphPuzzleState();
       this.desertWind = this.createDesertWindState();
       this.sandPool = this.createSandPool(360);
+      this.erosion = this.createErosionState();
 
       // Offscreen cached background & static masonry buffers
       this.bgLayers = this.buildParallaxBackgroundLayers();
@@ -565,6 +566,88 @@
         };
       }
       return { particles, capacity, cursor: 0 };
+    }
+
+    /** Prepares fixed surface grains, temporary glyph drifts, and deterministic wear marks. */
+    createErosionState() {
+      const surfaceZones = [
+        ...this.stonePlatforms
+          .filter((platform) => platform.glyphs && platform.glyphs.length > 0)
+          .map((platform) => ({
+            left: platform.x + 8,
+            right: platform.x + platform.w - 8,
+            top: platform.y + 8,
+            bottom: platform.y + platform.h - 8,
+          })),
+        { x: COURT_BOUNDS.centerX, y: COURT_BOUNDS.centerY, innerRadius: 98, outerRadius: 120 },
+      ];
+      const rng = createRng(12011);
+      const grains = new Array(40);
+      for (let i = 0; i < grains.length; i += 1) {
+        const zoneIndex = i % surfaceZones.length;
+        const zone = surfaceZones[zoneIndex];
+        const grain = {
+          zoneIndex,
+          x: 0,
+          y: 0,
+          size: 0.7 + rng() * 1.1,
+          phase: rng() * Math.PI * 2,
+        };
+        if (zone.innerRadius) {
+          const angle = rng() * Math.PI * 2;
+          const radius = zone.innerRadius + rng() * (zone.outerRadius - zone.innerRadius);
+          grain.x = zone.x + Math.cos(angle) * radius;
+          grain.y = zone.y + Math.sin(angle) * radius;
+        } else {
+          grain.x = zone.left + rng() * (zone.right - zone.left);
+          grain.y = zone.top + rng() * (zone.bottom - zone.top);
+        }
+        grains[i] = grain;
+      }
+
+      const glyphDrifts = this.carvedFloorGlyphs.map((glyph, index) => ({
+        x: glyph.x,
+        y: glyph.y,
+        phase: index * 0.83,
+        amount: 0,
+      }));
+      for (const stone of this.stonePlatforms) {
+        if (!stone.glyphs || stone.glyphs.length === 0) {
+          continue;
+        }
+        const isWide = stone.w >= stone.h;
+        stone.glyphs.forEach((_, index) => {
+          const t = (index + 1) / (stone.glyphs.length + 1);
+          glyphDrifts.push({
+            x: isWide ? stone.x + stone.w * t : stone.x + stone.w - 22,
+            y: isWide ? stone.y + stone.h - 18 : stone.y + stone.h * t,
+            phase: glyphDrifts.length * 0.83,
+            amount: 0,
+          });
+        });
+      }
+
+      const wearZones = surfaceZones.slice(0, -1);
+      const wearMarks = new Array(30);
+      for (let i = 0; i < wearMarks.length; i += 1) {
+        const zone = wearZones[i % wearZones.length];
+        wearMarks[i] = {
+          x: zone.left + rng() * (zone.right - zone.left),
+          y: zone.top + rng() * (zone.bottom - zone.top),
+          length: 4 + rng() * 11,
+          angle: rng() * Math.PI * 2,
+          threshold: 0.015 + rng() * 0.42,
+        };
+      }
+
+      return {
+        surfaceZones,
+        grains,
+        glyphDrifts,
+        wearMarks,
+        wear: 0,
+        projectionCover: 0,
+      };
     }
 
     /** Creates Phase 10 collectible glyph fragments and sequence validation state. */
@@ -1577,6 +1660,7 @@
       this.silhouette = this.createSilhouetteState();
       this.glyphPuzzle = this.createGlyphPuzzleState();
       this.desertWind = this.createDesertWindState();
+      this.erosion = this.createErosionState();
       for (const sp of this.sandPool.particles) {
         sp.active = false;
       }
@@ -1718,6 +1802,7 @@
 
       this.updateLightNetwork(dt);
       this.updateDesertWind(dt);
+      this.updateErosion(dt);
       this.updateSilhouetteSystem(dt);
 
       if (this.state === GameState.PLAYING) {
@@ -1873,6 +1958,56 @@
       el.classList.toggle("gust", wind.gustFactor > 0.35);
     }
 
+    /** Moves surface grains and gradually wears stone while gusts briefly veil carvings. */
+    updateErosion(dt) {
+      const erosion = this.erosion;
+      const wind = this.desertWind;
+      const playing = this.state === GameState.PLAYING;
+
+      if (playing) {
+        erosion.wear = Math.min(1, erosion.wear + dt * (0.0007 + wind.effectiveIntensity * 0.0013));
+      }
+
+      for (const grain of erosion.grains) {
+        const zone = erosion.surfaceZones[grain.zoneIndex];
+        const speed = 12 + wind.effectiveIntensity * 32 + wind.gustFactor * 25;
+        grain.x += wind.dirX * speed * dt;
+        grain.y += wind.dirY * speed * 0.48 * dt;
+
+        if (zone.innerRadius) {
+          const dx = grain.x - zone.x;
+          const dy = grain.y - zone.y;
+          const radius = Math.hypot(dx, dy);
+          if (radius < zone.innerRadius || radius > zone.outerRadius) {
+            const clampedRadius = clamp(radius, zone.innerRadius, zone.outerRadius);
+            const angle = Math.atan2(dy, dx);
+            grain.x = zone.x + Math.cos(angle) * clampedRadius;
+            grain.y = zone.y + Math.sin(angle) * clampedRadius;
+          }
+        } else {
+          if (grain.x > zone.right) grain.x = zone.left;
+          else if (grain.x < zone.left) grain.x = zone.right;
+          if (grain.y > zone.bottom) grain.y = zone.top;
+          else if (grain.y < zone.top) grain.y = zone.bottom;
+        }
+      }
+
+      for (const drift of erosion.glyphDrifts) {
+        const gustFlow = 0.5 + 0.5 * Math.sin(this.ambientClock * 1.6 + drift.phase + wind.angle);
+        const depositRate = playing ? 0.015 + wind.gustFactor * 0.32 * gustFlow : 0;
+        const clearRate = playing ? 0.075 + wind.effectiveIntensity * 0.045 : 0.24;
+        drift.amount = clamp(drift.amount + (depositRate - clearRate) * dt, 0, 0.82);
+      }
+
+      const projectionDeposit = playing ? 0.01 + wind.gustFactor * 0.24 : 0;
+      const projectionClear = playing ? 0.055 + wind.effectiveIntensity * 0.035 : 0.2;
+      erosion.projectionCover = clamp(
+        erosion.projectionCover + (projectionDeposit - projectionClear) * dt,
+        0,
+        0.78
+      );
+    }
+
     /** Advances moving sun position, brightness, sunset color transition, and countdown HUD. */
     updateSunlight(dt) {
       const s = this.sunlight;
@@ -1992,7 +2127,9 @@
       const sizeMatch = 1 - clamp(Math.abs(sil.projectedRadius - sil.targetRadius) / sil.targetRadius, 0, 1);
       const sunFactor = 0.75 + 0.25 * this.sunlight.brightness;
       const windClarity = 1 - this.desertWind.intensity * 0.07 - this.desertWind.gustFactor * 0.16;
-      const rawSharpness = alignmentFactor * (0.45 * focusScore + 0.55 * sizeMatch) * sunFactor * windClarity;
+      const sandClarity = 1 - this.erosion.projectionCover * 0.18;
+      const rawSharpness =
+        alignmentFactor * (0.45 * focusScore + 0.55 * sizeMatch) * sunFactor * windClarity * sandClarity;
 
       sil.sharpness = lerp(sil.sharpness, clamp(rawSharpness, 0, 1), damp);
       sil.sharpnessPercent = Math.round(sil.sharpness * 100);
@@ -2659,6 +2796,7 @@
 
       // Layer 4: Static sandstone temple court, parapet, and stepped stone platforms
       ctx.drawImage(this.staticTempleCanvas, 0, 0);
+      this.drawErosionMarks(ctx);
 
       const palette = this.getGlyphPalette();
 
@@ -2688,6 +2826,75 @@
         ctx.fillStyle = `rgba(255, 232, 189, ${this.stateFlash * 0.14})`;
         ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
       }
+    }
+
+    /** Reveals fixed sandstone wear lines gradually as the active wind erodes the court. */
+    drawErosionMarks(ctx) {
+      if (this.erosion.wear <= 0.015) {
+        return;
+      }
+
+      ctx.save();
+      ctx.strokeStyle = "#49321e";
+      ctx.lineWidth = 0.8 + this.erosion.wear * 0.8;
+      for (const mark of this.erosion.wearMarks) {
+        const reveal = clamp((this.erosion.wear - mark.threshold) * 4, 0, 1);
+        if (reveal <= 0) {
+          continue;
+        }
+
+        const dx = Math.cos(mark.angle) * mark.length;
+        const dy = Math.sin(mark.angle) * mark.length;
+        ctx.globalAlpha = reveal * (0.18 + this.erosion.wear * 0.26);
+        ctx.beginPath();
+        ctx.moveTo(mark.x - dx * 0.5, mark.y - dy * 0.5);
+        ctx.lineTo(mark.x + dx * 0.12, mark.y + dy * 0.12);
+        ctx.lineTo(mark.x + dx * 0.5, mark.y + dy * 0.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    /** Draws a short-lived windblown sand patch that partly covers a carved rune. */
+    drawGlyphSandCover(ctx, x, y, size, drift) {
+      if (!drift || drift.amount < 0.025) {
+        return;
+      }
+
+      ctx.save();
+      ctx.translate(x + this.desertWind.dirX * size * 0.18, y + this.desertWind.dirY * size * 0.18);
+      ctx.rotate(this.desertWind.angle);
+      ctx.fillStyle = `rgba(220, 174, 111, ${drift.amount * 0.58})`;
+      ctx.beginPath();
+      ctx.ellipse(size * 0.12, size * 0.22, size * (0.68 + drift.amount * 0.3), size * 0.34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(246, 213, 160, ${drift.amount * 0.5})`;
+      ctx.beginPath();
+      ctx.ellipse(-size * 0.35, size * 0.12, size * 0.18, size * 0.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    /** Draws temporary windblown drifts along the raised rim of the projection dais. */
+    drawProjectionSandCover(ctx) {
+      const cover = this.erosion.projectionCover;
+      if (cover < 0.025) {
+        return;
+      }
+
+      ctx.save();
+      ctx.rotate(this.desertWind.angle);
+      for (let i = 0; i < 5; i += 1) {
+        const angle = (i / 5) * Math.PI * 2 + 0.18;
+        const x = Math.cos(angle) * 108;
+        const y = Math.sin(angle) * 108;
+        const patch = cover * (0.72 + 0.28 * Math.sin(this.ambientClock + i * 1.7));
+        ctx.fillStyle = `rgba(220, 174, 111, ${patch * 0.68})`;
+        ctx.beginPath();
+        ctx.ellipse(x, y, 7 + patch * 9, 3.2 + patch * 2.4, angle, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     /** Draws dynamic daylight-to-sunset sky, moving sun, parallax dunes, and blowing sand mist. */
@@ -2803,12 +3010,15 @@
       }
 
       // Carved floor glyph ring medallions
-      for (const g of this.carvedFloorGlyphs) {
+      for (let i = 0; i < this.carvedFloorGlyphs.length; i += 1) {
+        const g = this.carvedFloorGlyphs[i];
         const localPulse = 0.65 + 0.35 * Math.sin(this.ambientClock * 2.4 + g.phase);
         this.drawCarvedGlyphSymbol(ctx, g.x, g.y, 11, g.type, palette, localPulse);
+        this.drawGlyphSandCover(ctx, g.x, g.y, 11, this.erosion.glyphDrifts[i]);
       }
 
       // Carved glyph trim etched onto stone platforms
+      let driftIndex = this.carvedFloorGlyphs.length;
       for (const p of this.stonePlatforms) {
         if (!p.glyphs || p.glyphs.length === 0) {
           continue;
@@ -2820,6 +3030,8 @@
           const gy = isWide ? p.y + p.h - 18 : p.y + p.h * t;
           const localPulse = 0.65 + 0.35 * Math.sin(this.ambientClock * 2.0 + idx);
           this.drawCarvedGlyphSymbol(ctx, gx, gy, 8, glyphType, palette, localPulse);
+          this.drawGlyphSandCover(ctx, gx, gy, 8, this.erosion.glyphDrifts[driftIndex]);
+          driftIndex += 1;
         });
       }
 
@@ -2841,7 +3053,7 @@
       ctx.strokeStyle = palette.core;
       ctx.shadowColor = palette.core;
       ctx.shadowBlur = 8 * palette.intensity * pulse;
-      ctx.globalAlpha = 0.36 + 0.6 * palette.intensity * pulse;
+      ctx.globalAlpha = (0.36 + 0.6 * palette.intensity * pulse) * (1 - this.erosion.wear * 0.32);
       ctx.lineWidth = 1.6;
       this.traceGlyphPath(ctx, size, type);
       ctx.stroke();
@@ -2965,6 +3177,7 @@
 
       // Phase 9: Dynamic Shadow & Silhouette Projection + Target Comparison + Sharpness Feedback
       this.drawCentralSilhouetteScreen(ctx, palette);
+      this.drawProjectionSandCover(ctx);
 
       ctx.restore();
     }
@@ -4034,6 +4247,16 @@
           particle.y - (particle.vy / directionLength) * streakLength
         );
         ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      const surfaceOpacity = 0.1 + wind.effectiveIntensity * 0.14;
+      ctx.fillStyle = "#f2cd96";
+      for (const grain of this.erosion.grains) {
+        ctx.globalAlpha = surfaceOpacity * (0.78 + 0.22 * Math.sin(this.ambientClock * 2 + grain.phase));
+        ctx.beginPath();
+        ctx.arc(grain.x, grain.y, grain.size, 0, Math.PI * 2);
+        ctx.fill();
       }
       ctx.globalAlpha = 1;
 
