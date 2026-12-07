@@ -160,6 +160,37 @@ body {
   transform: translateY(1px);
 }
 
+.hud-sep {
+  margin-left: 6px;
+}
+
+.sun-meter {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.sun-track {
+  width: 68px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.sun-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ffe382, #ff9938);
+  transition: width 120ms linear, background 250ms ease;
+}
+
+.sun-fill.urgent {
+  background: linear-gradient(90deg, #ff7034, #e03e2d);
+}
+
 /* Phase 1 State Controls Bar */
 .phase-controls {
   position: absolute;

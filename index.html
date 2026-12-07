@@ -22,7 +22,12 @@
           <span id="hud-state-badge" class="hud-badge">PLAYING</span>
         </div>
         <div class="hud-cluster hud-right">
-          <span class="hud-label">ELAPSED</span>
+          <span class="hud-label">SUNLIGHT</span>
+          <div class="sun-meter" aria-label="Sunlight Countdown">
+            <span id="hud-sunlight" class="hud-value">01:30</span>
+            <div class="sun-track"><div id="hud-sun-bar" class="sun-fill"></div></div>
+          </div>
+          <span class="hud-label hud-sep">ELAPSED</span>
           <span id="hud-timer" class="hud-value">00:00</span>
           <button id="btn-pause-hud" class="hud-btn" type="button" title="Pause (P / Esc)">
             PAUSE
@@ -38,9 +43,9 @@
         </span>
       </div>
 
-      <!-- Phase 7 Two-Node Light Network Controls Bar (subtle bottom bar during PLAYING) -->
-      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 7 Light Network Controls">
-        <span class="phase-tag">PHASE 7 · LIGHT NET</span>
+      <!-- Phase 8 Dynamic Sunlight Controls Bar (subtle bottom bar during PLAYING) -->
+      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 8 Dynamic Sunlight Controls">
+        <span class="phase-tag">PHASE 8 · SUNLIGHT</span>
         <span class="phase-hint">[WASD/Arrows] Move · [Space] Rotate Node · [Q / E] Focus Iris · [C] Colliders</span>
         <div class="phase-actions">
           <button id="btn-toggle-debug" class="mini-btn" type="button" aria-pressed="false">Colliders</button>
@@ -53,10 +58,10 @@
       <section id="overlay-menu" class="overlay active" role="dialog" aria-labelledby="menu-title">
         <div class="tablet-card">
           <div class="tablet-emblem" aria-hidden="true">◈</div>
-          <p class="tablet-kicker">PHASE VII · TWO-NODE LIGHT NETWORK</p>
+          <p class="tablet-kicker">PHASE VIII · DYNAMIC SUNLIGHT</p>
           <h1 id="menu-title" class="tablet-title">GLYPH APERTURE CONTROL</h1>
           <p class="tablet-subtitle">
-            Node 1 (West) receives desert sunlight and relays it to Node 2 (East), which redirects the beam into the Central Projection Screen. Align rotation and focus on both nodes.
+            Align Node 1 and Node 2 before the desert sun descends from golden daylight into deep orange sunset.
           </p>
           <div class="tablet-actions">
             <button id="btn-start" class="stone-btn primary" type="button">ENTER THE COURT</button>

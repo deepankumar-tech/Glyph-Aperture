@@ -44,6 +44,24 @@
     return Math.max(min, Math.min(max, value));
   }
 
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function lerpRgb(c1, c2, t) {
+    return [
+      Math.round(lerp(c1[0], c2[0], t)),
+      Math.round(lerp(c1[1], c2[1], t)),
+      Math.round(lerp(c1[2], c2[2], t)),
+    ];
+  }
+
+  function rgbStr(rgb, alpha = 1) {
+    return alpha >= 1
+      ? `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`
+      : `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+  }
+
   function formatTime(seconds) {
     const whole = Math.max(0, Math.floor(seconds));
     const mins = Math.floor(whole / 60);
@@ -226,6 +244,8 @@
         hud: document.getElementById("hud"),
         hudBadge: document.getElementById("hud-state-badge"),
         hudTimer: document.getElementById("hud-timer"),
+        hudSunlight: document.getElementById("hud-sunlight"),
+        hudSunBar: document.getElementById("hud-sun-bar"),
         phaseControls: document.getElementById("phase-controls"),
         contextBanner: document.getElementById("context-banner"),
         contextBadge: document.getElementById("context-badge"),
@@ -279,6 +299,7 @@
       this.overlappingZones = new Set();
       this.debugColliders = false;
       this.lightNetwork = this.createLightNetworkState();
+      this.sunlight = this.createSunlightState();
 
       // Offscreen cached background & static masonry buffers
       this.bgLayers = this.buildParallaxBackgroundLayers();
@@ -475,6 +496,24 @@
           pulseBoost: 0,
         },
       ];
+    }
+
+    /** Creates Phase 8 Dynamic Sunlight state (90s countdown from golden daylight to sunset). */
+    createSunlightState() {
+      return {
+        duration: 90,
+        remaining: 90,
+        progress: 0,
+        x: 320,
+        y: 44,
+        brightness: 1.0,
+        skyTop: [74, 100, 132],
+        skyMid: [184, 132, 74],
+        skyHorizon: [246, 214, 140],
+        sunCore: [255, 250, 218],
+        sunHalo: [255, 216, 118],
+        rayColor: [255, 232, 162],
+      };
     }
 
     /** Creates the Two-Node Sunlight Network state linking Sun -> Node 1 -> Node 2 -> Central Screen. */
@@ -787,14 +826,10 @@
       return ribbons;
     }
 
-    /** Pre-renders layered sky, distant desert dunes, and temple horizon silhouettes. */
+    /** Pre-renders layered distant desert dunes and temple horizon silhouettes. */
     buildParallaxBackgroundLayers() {
       const w = LOGICAL_WIDTH + PARALLAX_OVERSCAN * 2;
       const h = 290;
-
-      // Layer 0: Desert Sunset Sky & Low Solar Corona
-      const sky = createLayerCanvas(w, h);
-      this.paintSkyAndSun(sky.getContext("2d"), w, h);
 
       // Layer 1: Far Misty Desert Dunes
       const farDunes = createLayerCanvas(w, h);
@@ -835,52 +870,10 @@
       });
 
       return [
-        { canvas: sky, shiftX: 6, shiftY: 3 },
         { canvas: farDunes, shiftX: 14, shiftY: 5 },
         { canvas: midRuins, shiftX: 24, shiftY: 8 },
         { canvas: nearDunes, shiftX: 34, shiftY: 10 },
       ];
-    }
-
-    paintSkyAndSun(ctx, w, h) {
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
-      skyGrad.addColorStop(0, "#1d1213");
-      skyGrad.addColorStop(0.28, "#4c281e");
-      skyGrad.addColorStop(0.62, "#9a5429");
-      skyGrad.addColorStop(0.88, "#da8d47");
-      skyGrad.addColorStop(1, "#f0b96a");
-      ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, w, h);
-
-      // Radiant low desert sun off-center left to justify directional court shadows
-      const sunX = w * 0.28;
-      const sunY = 122;
-
-      const corona = ctx.createRadialGradient(sunX, sunY, 12, sunX, sunY, 210);
-      corona.addColorStop(0, "rgba(255, 244, 206, 0.95)");
-      corona.addColorStop(0.18, "rgba(255, 208, 128, 0.65)");
-      corona.addColorStop(0.5, "rgba(235, 134, 62, 0.24)");
-      corona.addColorStop(1, "rgba(235, 134, 62, 0)");
-      ctx.fillStyle = corona;
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, 210, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = "#fff3cf";
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, 28, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Subtle high desert cloud streaks catching sunset light
-      ctx.fillStyle = "rgba(255, 212, 148, 0.14)";
-      for (const [cx, cy, cw, ch] of [
-        [w * 0.18, 48, 220, 10],
-        [w * 0.56, 66, 260, 12],
-        [w * 0.78, 42, 190, 9],
-      ]) {
-        drawRoundedRect(ctx, cx, cy, cw, ch, 5);
-        ctx.fill();
-      }
     }
 
     paintDuneRidge(ctx, w, h, opts) {
@@ -1483,7 +1476,9 @@
       }
       this.interactiveObelisks = this.createInteractiveObelisks();
       this.lightNetwork = this.createLightNetworkState();
+      this.sunlight = this.createSunlightState();
       this.colliders = this.buildCollisionWorld();
+      this.updateSunlightHud();
       this.setState(targetState);
     }
 
@@ -1522,6 +1517,7 @@
       this.ui.hudTimer.textContent = formatted;
       this.ui.victoryTime.textContent = formatted;
       this.ui.gameoverTime.textContent = formatted;
+      this.updateSunlightHud();
     }
 
     startLoop() {
@@ -1563,6 +1559,7 @@
       if (this.state === GameState.PLAYING) {
         this.elapsedPlayTime += dt;
         this.ui.hudTimer.textContent = formatTime(this.elapsedPlayTime);
+        this.updateSunlight(dt);
         this.updatePlayer(dt);
       } else {
         this.player.animTime += dt;
@@ -1651,6 +1648,45 @@
         } else if (mote.y > LOGICAL_HEIGHT + 12) {
           mote.y = -12;
         }
+      }
+    }
+
+    /** Advances moving sun position, brightness, sunset color transition, and countdown HUD. */
+    updateSunlight(dt) {
+      const s = this.sunlight;
+      s.remaining = Math.max(0, s.remaining - dt);
+      s.progress = clamp(1 - s.remaining / s.duration, 0, 1);
+
+      const t = s.progress;
+      // Move sun along a descending western arc toward the horizon dunes
+      s.x = lerp(320, 102, t);
+      s.y = lerp(44, 154, t * t * 0.4 + t * 0.6);
+      s.brightness = lerp(1.0, 0.54, t);
+
+      // Gradually transition sky, sun, and ray palette from golden daylight to orange sunset
+      s.skyTop = lerpRgb([74, 100, 132], [26, 13, 18], t);
+      s.skyMid = lerpRgb([184, 132, 74], [145, 50, 26], t);
+      s.skyHorizon = lerpRgb([246, 214, 140], [240, 114, 42], t);
+      s.sunCore = lerpRgb([255, 250, 218], [255, 166, 72], t);
+      s.sunHalo = lerpRgb([255, 216, 118], [236, 78, 32], t);
+      s.rayColor = lerpRgb([255, 232, 162], [255, 128, 52], t);
+
+      this.lightNetwork.sunOrigin.x = s.x;
+      this.lightNetwork.sunOrigin.y = s.y;
+
+      this.updateSunlightHud();
+    }
+
+    /** Updates the real-time sunlight countdown timer and progress bar in the HUD. */
+    updateSunlightHud() {
+      const s = this.sunlight;
+      if (this.ui.hudSunlight) {
+        this.ui.hudSunlight.textContent = s.remaining <= 0 ? "00:00 · SUNSET" : formatTime(s.remaining);
+      }
+      if (this.ui.hudSunBar) {
+        const pct = clamp((s.remaining / s.duration) * 100, 0, 100);
+        this.ui.hudSunBar.style.width = `${pct.toFixed(1)}%`;
+        this.ui.hudSunBar.classList.toggle("urgent", s.remaining <= 20);
       }
     }
 
@@ -2234,12 +2270,14 @@
       }
     }
 
-    /** Draws multi-layer parallax desert dunes, sky, and blowing sand mist. */
+    /** Draws dynamic daylight-to-sunset sky, moving sun, parallax dunes, and blowing sand mist. */
     drawParallaxHorizon(ctx) {
       ctx.save();
       ctx.beginPath();
       ctx.rect(0, 0, LOGICAL_WIDTH, 220);
       ctx.clip();
+
+      this.drawDynamicSkyAndSun(ctx);
 
       for (const layer of this.bgLayers) {
         const dx = -PARALLAX_OVERSCAN - this.parallax.x * layer.shiftX;
@@ -2260,6 +2298,37 @@
       }
 
       ctx.restore();
+    }
+
+    /** Renders the dynamic sky gradient and moving desert sun behind the dune silhouettes. */
+    drawDynamicSkyAndSun(ctx) {
+      const s = this.sunlight;
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, 220);
+      skyGrad.addColorStop(0, rgbStr(s.skyTop));
+      skyGrad.addColorStop(0.55, rgbStr(s.skyMid));
+      skyGrad.addColorStop(1, rgbStr(s.skyHorizon));
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, LOGICAL_WIDTH, 220);
+
+      const sunX = s.x - this.parallax.x * 6;
+      const sunY = s.y - this.parallax.y * 3;
+      const haloRadius = 155 + (1 - s.progress) * 45;
+
+      const corona = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, haloRadius);
+      corona.addColorStop(0, rgbStr(s.sunCore, 0.96 * s.brightness));
+      corona.addColorStop(0.24, rgbStr(s.sunHalo, 0.58 * s.brightness));
+      corona.addColorStop(0.65, rgbStr(s.sunHalo, 0.18 * s.brightness));
+      corona.addColorStop(1, rgbStr(s.sunHalo, 0));
+      ctx.fillStyle = corona;
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, haloRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      const discRadius = 24 + s.progress * 6;
+      ctx.fillStyle = rgbStr(s.sunCore);
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, discRadius, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     /** Draws carved glyph symbols etched into stone surfaces and ley lines. */
@@ -3147,14 +3216,14 @@
       const n2x = node2.x - 2;
       const n2y = node2.y - node2.height + 80;
 
-      // 1. Incoming desert sunlight beam from upper-left sky into Node 1
-      const sunX = this.lightNetwork.sunOrigin.x - this.parallax.x * 6;
-      const sunY = this.lightNetwork.sunOrigin.y - this.parallax.y * 3;
+      // 1. Incoming desert sunlight beam from moving sky sun into Node 1
+      const sunX = this.sunlight.x - this.parallax.x * 6;
+      const sunY = this.sunlight.y - this.parallax.y * 3;
       this.drawLightBeam(ctx, sunX, sunY, n1x, n1y, {
-        color: "#ffd980",
-        coreColor: "#fff8dc",
+        color: rgbStr(this.sunlight.sunHalo),
+        coreColor: rgbStr(this.sunlight.sunCore),
         width: 14,
-        alpha: 0.42,
+        alpha: 0.24 + 0.24 * this.sunlight.brightness,
         focused: true,
         particleSpeed: 0.45,
       });
@@ -3326,31 +3395,42 @@
       ctx.restore();
     }
 
-    /** Renders volumetric god-rays, parallax dust motes, warm sunlight glaze, and vignette. */
+    /** Renders dynamic light rays from moving sun, sunset glaze, dust motes, and vignette. */
     drawAtmosphericLighting(ctx, palette) {
+      const s = this.sunlight;
       ctx.save();
 
-      // Volumetric angled desert god-rays streaming from the horizon sun
-      const rayShift = -this.parallax.x * 16;
-      const rays = [
-        { x1: 120, w1: 180, x2: 470, w2: 290, alpha: 0.085 },
-        { x1: 350, w1: 140, x2: 760, w2: 250, alpha: 0.07 },
-        { x1: 640, w1: 120, x2: 1080, w2: 220, alpha: 0.05 },
+      // Dynamic volumetric light rays radiating from the moving sun position
+      const sunX = s.x - this.parallax.x * 6;
+      const sunY = s.y - this.parallax.y * 3;
+      const rayConfigs = [
+        { targetX: 280, spread: 190, alpha: 0.085 },
+        { targetX: 620, spread: 260, alpha: 0.075 },
+        { targetX: 980, spread: 230, alpha: 0.055 },
       ];
 
-      for (const ray of rays) {
-        const grad = ctx.createLinearGradient(ray.x1 + rayShift, 0, ray.x2 + rayShift, LOGICAL_HEIGHT);
-        grad.addColorStop(0, `rgba(255, 224, 158, ${ray.alpha})`);
-        grad.addColorStop(0.55, `rgba(255, 206, 134, ${ray.alpha * 0.45})`);
-        grad.addColorStop(1, "rgba(255, 206, 134, 0)");
+      for (const rc of rayConfigs) {
+        const endX = rc.targetX - this.parallax.x * 16;
+        const grad = ctx.createLinearGradient(sunX, sunY, endX, LOGICAL_HEIGHT);
+        const rayAlpha = rc.alpha * (0.65 + 0.45 * s.brightness);
+        grad.addColorStop(0, rgbStr(s.rayColor, rayAlpha));
+        grad.addColorStop(0.55, rgbStr(s.rayColor, rayAlpha * 0.42));
+        grad.addColorStop(1, rgbStr(s.rayColor, 0));
+
         ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.moveTo(ray.x1 + rayShift, 0);
-        ctx.lineTo(ray.x1 + ray.w1 + rayShift, 0);
-        ctx.lineTo(ray.x2 + ray.w2 + rayShift, LOGICAL_HEIGHT);
-        ctx.lineTo(ray.x2 + rayShift, LOGICAL_HEIGHT);
+        ctx.moveTo(sunX - 18, sunY);
+        ctx.lineTo(sunX + 28, sunY);
+        ctx.lineTo(endX + rc.spread, LOGICAL_HEIGHT);
+        ctx.lineTo(endX - rc.spread * 0.35, LOGICAL_HEIGHT);
         ctx.closePath();
         ctx.fill();
+      }
+
+      // Gradual environmental color transition from golden daylight to deep orange sunset
+      if (s.progress > 0.01) {
+        ctx.fillStyle = `rgba(228, 92, 28, ${s.progress * 0.16})`;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
       }
 
       // Soft ambient glyph bounce bloom over the central aperture
