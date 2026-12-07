@@ -30,11 +30,12 @@
         </div>
       </header>
 
-      <!-- Phase 3 Player Character Controls Bar (subtle bottom bar during PLAYING) -->
-      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 3 Player Controls">
-        <span class="phase-tag">PHASE 3 · ADEPT</span>
-        <span class="phase-hint">Move: [WASD / Arrows] · Leap: [Space] · Interact: [E] · [P / Esc] Pause</span>
+      <!-- Phase 4 Collision Detection Controls Bar (subtle bottom bar during PLAYING) -->
+      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 4 Collision Controls">
+        <span class="phase-tag">PHASE 4 · COLLISIONS</span>
+        <span class="phase-hint">[WASD/Arrows] Move · [Space] Leap · [E] Interact · [C] Debug Colliders</span>
         <div class="phase-actions">
+          <button id="btn-toggle-debug" class="mini-btn" type="button" aria-pressed="false">Colliders</button>
           <button id="btn-preview-victory" class="mini-btn" type="button">Victory</button>
           <button id="btn-preview-gameover" class="mini-btn" type="button">Game Over</button>
         </div>
@@ -44,10 +45,10 @@
       <section id="overlay-menu" class="overlay active" role="dialog" aria-labelledby="menu-title">
         <div class="tablet-card">
           <div class="tablet-emblem" aria-hidden="true">◈</div>
-          <p class="tablet-kicker">PHASE III · SANCTUM ADEPT</p>
+          <p class="tablet-kicker">PHASE IV · TEMPLE BOUNDARIES</p>
           <h1 id="menu-title" class="tablet-title">GLYPH APERTURE CONTROL</h1>
           <p class="tablet-subtitle">
-            Guide the Sanctum Adept across the sandstone temple platforms with WASD or Arrow keys, leap across tiers, and channel ancient glyphs.
+            Navigate the sandstone temple walls, elevated stone platforms, obelisks, sacred water basins, and glyph interaction zones.
           </p>
           <div class="tablet-actions">
             <button id="btn-start" class="stone-btn primary" type="button">ENTER THE COURT</button>

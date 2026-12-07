@@ -74,6 +74,141 @@
     return canvas;
   }
 
+  /** Axis-Aligned Bounding Box collider for walls, platforms, stairs, obelisks, and water canals. */
+  class AABBCollider {
+    constructor({ id, kind, x, y, w, h, label = "", meta = {} }) {
+      this.shape = "aabb";
+      this.id = id;
+      this.kind = kind;
+      this.x = x;
+      this.y = y;
+      this.w = w;
+      this.h = h;
+      this.label = label || id;
+      this.meta = meta;
+    }
+
+    get left() {
+      return this.x;
+    }
+
+    get right() {
+      return this.x + this.w;
+    }
+
+    get top() {
+      return this.y;
+    }
+
+    get bottom() {
+      return this.y + this.h;
+    }
+
+    get cx() {
+      return this.x + this.w / 2;
+    }
+
+    get cy() {
+      return this.y + this.h / 2;
+    }
+  }
+
+  /** Circular collider for braziers, oasis water pools, and glyph interaction zones. */
+  class CircleCollider {
+    constructor({ id, kind, x, y, radius, label = "", meta = {} }) {
+      this.shape = "circle";
+      this.id = id;
+      this.kind = kind;
+      this.x = x;
+      this.y = y;
+      this.radius = radius;
+      this.label = label || id;
+      this.meta = meta;
+    }
+  }
+
+  function testCircleVsAABB(cx, cy, radius, box) {
+    const closestX = clamp(cx, box.left, box.right);
+    const closestY = clamp(cy, box.top, box.bottom);
+    const dx = cx - closestX;
+    const dy = cy - closestY;
+    return dx * dx + dy * dy <= radius * radius;
+  }
+
+  function testCircleVsCircle(ax, ay, ar, bx, by, br) {
+    const dx = ax - bx;
+    const dy = ay - by;
+    const rSum = ar + br;
+    return dx * dx + dy * dy <= rSum * rSum;
+  }
+
+  function resolveCircleVsAABB(cx, cy, radius, box) {
+    const closestX = clamp(cx, box.left, box.right);
+    const closestY = clamp(cy, box.top, box.bottom);
+    const dx = cx - closestX;
+    const dy = cy - closestY;
+    const distSq = dx * dx + dy * dy;
+
+    if (distSq >= radius * radius) {
+      return null;
+    }
+
+    const dist = Math.sqrt(distSq);
+    if (dist > 0.0001) {
+      const nx = dx / dist;
+      const ny = dy / dist;
+      const penetration = radius - dist;
+      return {
+        x: cx + nx * penetration,
+        y: cy + ny * penetration,
+        nx,
+        ny,
+        penetration,
+      };
+    }
+
+    // Circle center is inside the AABB: push out along nearest edge
+    const penLeft = cx - box.left;
+    const penRight = box.right - cx;
+    const penTop = cy - box.top;
+    const penBottom = box.bottom - cy;
+    const minPen = Math.min(penLeft, penRight, penTop, penBottom);
+
+    if (minPen === penLeft) {
+      return { x: box.left - radius, y: cy, nx: -1, ny: 0, penetration: penLeft + radius };
+    }
+    if (minPen === penRight) {
+      return { x: box.right + radius, y: cy, nx: 1, ny: 0, penetration: penRight + radius };
+    }
+    if (minPen === penTop) {
+      return { x: cx, y: box.top - radius, nx: 0, ny: -1, penetration: penTop + radius };
+    }
+    return { x: cx, y: box.bottom + radius, nx: 0, ny: 1, penetration: penBottom + radius };
+  }
+
+  function resolveCircleVsCircle(ax, ay, ar, bx, by, br) {
+    const dx = ax - bx;
+    const dy = ay - by;
+    const minDist = ar + br;
+    const distSq = dx * dx + dy * dy;
+
+    if (distSq >= minDist * minDist) {
+      return null;
+    }
+
+    const dist = Math.sqrt(distSq);
+    const nx = dist > 0.0001 ? dx / dist : 0;
+    const ny = dist > 0.0001 ? dy / dist : 1;
+    const penetration = minDist - dist;
+    return {
+      x: ax + nx * penetration,
+      y: ay + ny * penetration,
+      nx,
+      ny,
+      penetration,
+    };
+  }
+
   /**
    * Single-screen 2D canvas engine for Glyph Aperture Control.
    * Phase 2 renders a multi-layered sandstone temple overlooking distant desert
@@ -126,15 +261,20 @@
       this.obelisks = this.createObelisks();
       this.platformStele = this.createPlatformStele();
       this.braziers = this.createBraziers();
+      this.waterBasins = this.createWaterBasins();
       this.carvedFloorGlyphs = this.createCarvedFloorGlyphs();
       this.dustMotes = this.createDustMotes(64);
       this.windRibbons = this.createWindRibbons(6);
 
-      // Phase 3: Controllable player character & keyboard input state
+      // Phase 3 & 4: Controllable player, collision world, and debug visualization
       this.keysDown = new Set();
       this.player = this.createPlayer();
       this.interactPulses = [];
       this.nearestInteractable = null;
+      this.colliders = this.buildCollisionWorld();
+      this.activeCollisions = [];
+      this.overlappingZones = new Set();
+      this.debugColliders = false;
 
       // Offscreen cached background & static masonry buffers
       this.bgLayers = this.buildParallaxBackgroundLayers();
@@ -308,6 +448,212 @@
         { x: 132, y: 636, phase: 3.1 },
         { x: 1148, y: 636, phase: 4.8 },
       ];
+    }
+
+    /** Defines sunken sacred reflection basins (rectangular canals + circular oasis pools). */
+    createWaterBasins() {
+      return [
+        { id: "NW-WATER", shape: "aabb", x: 176, y: 218, w: 116, h: 56, phase: 0.2 },
+        { id: "NE-WATER", shape: "aabb", x: 988, y: 218, w: 116, h: 56, phase: 1.6 },
+        { id: "SW-WATER", shape: "circle", x: 222, y: 618, radius: 36, phase: 2.9 },
+        { id: "SE-WATER", shape: "circle", x: 1058, y: 618, radius: 36, phase: 4.1 },
+      ];
+    }
+
+    /** Builds all custom AABB and Circular collision objects for the temple court. */
+    buildCollisionWorld() {
+      const walls = [
+        new AABBCollider({
+          id: "WALL-NORTH",
+          kind: "wall",
+          x: 72,
+          y: 174,
+          w: 1136,
+          h: 30,
+          label: "NORTH PARAPET WALL",
+        }),
+        new AABBCollider({
+          id: "WALL-SOUTH",
+          kind: "wall",
+          x: 72,
+          y: COURT_BOUNDS.bottom,
+          w: 1136,
+          h: 44,
+          label: "SOUTH WALL",
+        }),
+        new AABBCollider({
+          id: "WALL-WEST",
+          kind: "wall",
+          x: 48,
+          y: 196,
+          w: 44,
+          h: 492,
+          label: "WEST WALL",
+        }),
+        new AABBCollider({
+          id: "WALL-EAST",
+          kind: "wall",
+          x: COURT_BOUNDS.right - 4,
+          y: 196,
+          w: 44,
+          h: 492,
+          label: "EAST WALL",
+        }),
+      ];
+
+      const platforms = this.stonePlatforms.map((p) => {
+        const topZ = p.id === "west-tier-2" || p.id === "east-tier-2" ? 18 : p.elevation;
+        return new AABBCollider({
+          id: `PLAT-${p.id.toUpperCase()}`,
+          kind: "platform",
+          x: p.x,
+          y: p.y,
+          w: p.w,
+          h: p.h,
+          label: p.id.toUpperCase(),
+          meta: { platformId: p.id, topZ },
+        });
+      });
+
+      const stairs = [
+        new AABBCollider({
+          id: "STAIR-NORTH-DAIS",
+          kind: "stair",
+          x: 590,
+          y: 264,
+          w: 100,
+          h: 34,
+          label: "NORTH STAIRS",
+          meta: { platformId: "north-dais" },
+        }),
+        new AABBCollider({
+          id: "STAIR-WEST-TIER1",
+          kind: "stair",
+          x: 308,
+          y: 394,
+          w: 34,
+          h: 84,
+          label: "WEST STAIRS",
+          meta: { platformId: "west-tier-1" },
+        }),
+        new AABBCollider({
+          id: "STAIR-EAST-TIER1",
+          kind: "stair",
+          x: 938,
+          y: 394,
+          w: 34,
+          h: 84,
+          label: "EAST STAIRS",
+          meta: { platformId: "east-tier-1" },
+        }),
+        new AABBCollider({
+          id: "STAIR-SOUTH-PLINTH",
+          kind: "stair",
+          x: 594,
+          y: 582,
+          w: 92,
+          h: 30,
+          label: "SOUTH STAIRS",
+          meta: { platformId: "south-plinth" },
+        }),
+      ];
+
+      const obelisks = [
+        ...this.obelisks.map(
+          (ob) =>
+            new AABBCollider({
+              id: ob.id,
+              kind: "obelisk",
+              x: ob.x - ob.baseW / 2 - 4,
+              y: ob.y - 15,
+              w: ob.baseW + 8,
+              h: 26,
+              label: ob.id,
+            })
+        ),
+        ...this.platformStele.map(
+          (st) =>
+            new AABBCollider({
+              id: st.id,
+              kind: "stele",
+              x: st.x - st.w / 2 - 2,
+              y: st.y + st.h * 0.3 - 12,
+              w: st.w + 4,
+              h: 24,
+              label: st.id,
+            })
+        ),
+        ...this.braziers.map(
+          (b, idx) =>
+            new CircleCollider({
+              id: `BRAZIER-${idx + 1}`,
+              kind: "brazier",
+              x: b.x,
+              y: b.y,
+              radius: 16,
+              label: `BRAZIER-${idx + 1}`,
+            })
+        ),
+      ];
+
+      const water = this.waterBasins.map((wb) =>
+        wb.shape === "aabb"
+          ? new AABBCollider({
+              id: wb.id,
+              kind: "water",
+              x: wb.x,
+              y: wb.y,
+              w: wb.w,
+              h: wb.h,
+              label: wb.id,
+            })
+          : new CircleCollider({
+              id: wb.id,
+              kind: "water",
+              x: wb.x,
+              y: wb.y,
+              radius: wb.radius,
+              label: wb.id,
+            })
+      );
+
+      const interactions = [
+        new CircleCollider({
+          id: "ZONE-APERTURE-SEAL",
+          kind: "interaction",
+          x: COURT_BOUNDS.centerX,
+          y: COURT_BOUNDS.centerY,
+          radius: 128,
+          label: "APERTURE SEAL",
+          meta: { promptY: COURT_BOUNDS.centerY - 56, ref: null },
+        }),
+        ...this.obelisks.map(
+          (ob) =>
+            new CircleCollider({
+              id: `ZONE-${ob.id}`,
+              kind: "interaction",
+              x: ob.x,
+              y: ob.y,
+              radius: 96,
+              label: ob.id,
+              meta: { promptY: ob.y - ob.height - 34, ref: ob },
+            })
+        ),
+        ...this.platformStele.map(
+          (st) =>
+            new CircleCollider({
+              id: `ZONE-${st.id}`,
+              kind: "interaction",
+              x: st.x,
+              y: st.y,
+              radius: 88,
+              label: st.id,
+              meta: { promptY: st.y - st.h * 0.5 - 26, ref: st },
+            })
+        ),
+      ];
+
+      return { walls, platforms, stairs, obelisks, water, interactions };
     }
 
     /** Creates recessed carved glyphs etched directly into the temple floor rings. */
@@ -694,6 +1040,11 @@
         this.drawStonePlatform(ctx, platform);
       }
 
+      // Sunken Sandstone Water Basin Curbs
+      for (const basin of this.waterBasins) {
+        this.drawWaterBasinRim(ctx, basin);
+      }
+
       // Inner top/left parapet cast shadow onto the temple floor
       const topShadow = ctx.createLinearGradient(0, COURT_BOUNDS.top, 0, COURT_BOUNDS.top + 24);
       topShadow.addColorStop(0, "rgba(24, 14, 6, 0.56)");
@@ -924,6 +1275,9 @@
           this.setState(GameState.GAME_OVER);
         }
       });
+      document.getElementById("btn-toggle-debug").addEventListener("click", () => {
+        this.toggleColliderDebug();
+      });
 
       window.addEventListener("blur", () => {
         this.keysDown.clear();
@@ -961,6 +1315,9 @@
             this.tryPlayerLeap();
           } else if ((key === "e" || key === "f") && !event.repeat) {
             this.triggerPlayerInteraction();
+          } else if ((key === "c" || key === "f3") && !event.repeat) {
+            event.preventDefault();
+            this.toggleColliderDebug();
           } else if (key === "v") {
             this.setState(GameState.VICTORY);
           } else if (key === "g") {
@@ -1026,6 +1383,8 @@
       this.player = this.createPlayer();
       this.interactPulses = [];
       this.nearestInteractable = null;
+      this.activeCollisions = [];
+      this.overlappingZones = new Set();
       this.keysDown.clear();
       for (const ob of this.obelisks) {
         ob.pulseBoost = 0;
@@ -1234,42 +1593,40 @@
       }
     }
 
-    /** Finds the closest obelisk, platform stele, or central aperture within reach. */
+    /** Toggles collision bounds, triggers, and contact normal visualization. */
+    toggleColliderDebug() {
+      this.debugColliders = !this.debugColliders;
+      const btn = document.getElementById("btn-toggle-debug");
+      if (btn) {
+        btn.classList.toggle("active", this.debugColliders);
+        btn.setAttribute("aria-pressed", String(this.debugColliders));
+      }
+      if (document.activeElement instanceof HTMLElement && this.state === GameState.PLAYING) {
+        document.activeElement.blur();
+      }
+    }
+
+    /** Finds the closest overlapping circular interaction zone collider. */
     findNearestInteractable() {
       const p = this.player;
-      const maxRange = 135;
       let best = null;
-      let bestDist = maxRange;
+      let bestDist = Infinity;
 
-      const candidates = [
-        {
-          id: "APERTURE SEAL",
-          x: COURT_BOUNDS.centerX,
-          y: COURT_BOUNDS.centerY,
-          promptY: COURT_BOUNDS.centerY - 56,
-          ref: null,
-        },
-        ...this.obelisks.map((ob) => ({
-          id: ob.id,
-          x: ob.x,
-          y: ob.y,
-          promptY: ob.y - ob.height - 34,
-          ref: ob,
-        })),
-        ...this.platformStele.map((st) => ({
-          id: st.id,
-          x: st.x,
-          y: st.y,
-          promptY: st.y - st.h * 0.5 - 26,
-          ref: st,
-        })),
-      ];
-
-      for (const item of candidates) {
-        const d = Math.hypot(item.x - p.x, item.y - p.y);
+      for (const zone of this.colliders.interactions) {
+        if (!testCircleVsCircle(p.x, p.y, p.radius, zone.x, zone.y, zone.radius)) {
+          continue;
+        }
+        const d = Math.hypot(zone.x - p.x, zone.y - p.y);
         if (d < bestDist) {
           bestDist = d;
-          best = item;
+          best = {
+            id: zone.label,
+            zoneId: zone.id,
+            x: zone.x,
+            y: zone.y,
+            promptY: zone.meta.promptY,
+            ref: zone.meta.ref,
+          };
         }
       }
       return best;
@@ -1398,77 +1755,78 @@
       }
 
       this.nearestInteractable = this.findNearestInteractable();
+
+      this.overlappingZones.clear();
+      for (const stair of this.colliders.stairs) {
+        if (testCircleVsAABB(p.x, p.y, p.radius, stair)) {
+          this.overlappingZones.add(stair.id);
+        }
+      }
+      for (const zone of this.colliders.interactions) {
+        if (testCircleVsCircle(p.x, p.y, p.radius, zone.x, zone.y, zone.radius)) {
+          this.overlappingZones.add(zone.id);
+        }
+      }
     }
 
-    /** Keeps player inside court/screen boundaries and pushes out of solid monuments. */
+    /**
+     * Resolves player collisions against stone walls, solid platform risers,
+     * obelisks/stele/braziers, and water boundaries using AABB & Circle colliders.
+     */
     resolvePlayerCollisions() {
       const p = this.player;
-      const minX = COURT_BOUNDS.left + p.radius + 4;
-      const maxX = COURT_BOUNDS.right - p.radius - 4;
-      const minY = COURT_BOUNDS.top + 14;
-      const maxY = COURT_BOUNDS.bottom - p.radius;
+      this.activeCollisions = [];
 
-      if (p.x < minX) {
-        p.x = minX;
-        if (p.vx < 0) p.vx = 0;
-      } else if (p.x > maxX) {
-        p.x = maxX;
-        if (p.vx > 0) p.vx = 0;
-      }
-
-      if (p.y < minY) {
-        p.y = minY;
-        if (p.vy < 0) p.vy = 0;
-      } else if (p.y > maxY) {
-        p.y = maxY;
-        if (p.vy > 0) p.vy = 0;
-      }
-
-      // Solid bases for obelisks & platform stele (circle vs AABB)
-      const boxes = [
-        ...this.obelisks.map((ob) => ({
-          cx: ob.x,
-          cy: ob.y - 2,
-          hw: ob.baseW / 2 + 4,
-          hh: 13,
-        })),
-        ...this.platformStele.map((st) => ({
-          cx: st.x,
-          cy: st.y + st.h * 0.3,
-          hw: st.w / 2 + 2,
-          hh: 12,
-        })),
-      ];
-
-      for (const box of boxes) {
-        const closestX = clamp(p.x, box.cx - box.hw, box.cx + box.hw);
-        const closestY = clamp(p.y, box.cy - box.hh, box.cy + box.hh);
-        const dx = p.x - closestX;
-        const dy = p.y - closestY;
-        const distSq = dx * dx + dy * dy;
-
-        if (distSq < p.radius * p.radius) {
-          const dist = Math.sqrt(distSq);
-          if (dist > 0.001) {
-            const push = p.radius - dist;
-            p.x += (dx / dist) * push;
-            p.y += (dy / dist) * push;
-          } else {
-            p.y = box.cy + box.hh + p.radius;
-          }
+      // Identify any platform accessible via its carved stone stairs
+      const stairAccessPlatforms = new Set();
+      for (const stair of this.colliders.stairs) {
+        if (testCircleVsAABB(p.x, p.y, p.radius, stair)) {
+          stairAccessPlatforms.add(stair.meta.platformId);
         }
       }
 
-      // Solid corner braziers (circle vs circle)
-      for (const b of this.braziers) {
-        const dx = p.x - b.x;
-        const dy = p.y - b.y;
-        const minDist = p.radius + 15;
-        const dist = Math.hypot(dx, dy);
-        if (dist < minDist && dist > 0.001) {
-          const push = minDist - dist;
-          p.x += (dx / dist) * push;
-          p.y += (dy / dist) * push;
+      const solidObstacles = [
+        ...this.colliders.walls,
+        ...this.colliders.obelisks,
+        ...this.colliders.water,
+        ...this.colliders.platforms.filter(
+          (plat) =>
+            p.z < plat.meta.topZ - 6 && !stairAccessPlatforms.has(plat.meta.platformId)
+        ),
+      ];
+
+      // Two solver passes ensure smooth corner sliding when wedged between two colliders
+      for (let pass = 0; pass < 2; pass += 1) {
+        for (const collider of solidObstacles) {
+          const hit =
+            collider.shape === "aabb"
+              ? resolveCircleVsAABB(p.x, p.y, p.radius, collider)
+              : resolveCircleVsCircle(p.x, p.y, p.radius, collider.x, collider.y, collider.radius);
+
+          if (!hit) {
+            continue;
+          }
+
+          p.x = hit.x;
+          p.y = hit.y;
+
+          // Slide smoothly along the collision surface by removing inward velocity
+          const vn = p.vx * hit.nx + p.vy * hit.ny;
+          if (vn < 0) {
+            p.vx -= vn * hit.nx;
+            p.vy -= vn * hit.ny;
+          }
+
+          if (pass === 0) {
+            this.activeCollisions.push({
+              id: collider.id,
+              kind: collider.kind,
+              nx: hit.nx,
+              ny: hit.ny,
+              x: p.x - hit.nx * p.radius,
+              y: p.y - hit.ny * p.radius,
+            });
+          }
         }
       }
     }
@@ -1529,7 +1887,8 @@
 
       const palette = this.getGlyphPalette();
 
-      // Layer 5: Carved glowing glyphs on platforms, floor rings, and ley lines
+      // Layer 5: Animated sacred water basins, carved glyphs, and ley lines
+      this.drawWaterBasins(ctx, palette);
       this.drawCarvedGlyphsAndChannels(ctx, palette);
 
       // Layer 6: Central sunken aperture dais & counter-rotating seal rings
@@ -1542,6 +1901,11 @@
 
       // Layer 8: Volumetric atmospheric lighting & drifting sand motes
       this.drawAtmosphericLighting(ctx, palette);
+
+      // Layer 9 (Optional): Collision debugging visualization
+      if (this.debugColliders) {
+        this.drawCollisionDebug(ctx);
+      }
 
       if (this.stateFlash > 0) {
         ctx.fillStyle = `rgba(255, 232, 189, ${this.stateFlash * 0.14})`;
@@ -2315,6 +2679,271 @@
       vignette.addColorStop(1, "rgba(10, 5, 2, 0.5)");
       ctx.fillStyle = vignette;
       ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+      ctx.restore();
+    }
+
+    /** Draws carved sandstone basin curbs into the static court buffer. */
+    drawWaterBasinRim(ctx, basin) {
+      ctx.save();
+      ctx.fillStyle = "#6c4824";
+      ctx.strokeStyle = "#2b1909";
+      ctx.lineWidth = 2.2;
+
+      if (basin.shape === "aabb") {
+        drawRoundedRect(ctx, basin.x - 6, basin.y - 6, basin.w + 12, basin.h + 12, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#162d32";
+        drawRoundedRect(ctx, basin.x, basin.y, basin.w, basin.h, 5);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(basin.x, basin.y, basin.radius + 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#162d32";
+        ctx.beginPath();
+        ctx.arc(basin.x, basin.y, basin.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    /** Renders animated turquoise-amber reflection water and ripples inside temple basins. */
+    drawWaterBasins(ctx, palette) {
+      ctx.save();
+      for (const b of this.waterBasins) {
+        ctx.save();
+        if (b.shape === "aabb") {
+          drawRoundedRect(ctx, b.x, b.y, b.w, b.h, 5);
+          ctx.clip();
+
+          const grad = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
+          grad.addColorStop(0, "#1c4a52");
+          grad.addColorStop(0.55, "#25666e");
+          grad.addColorStop(1, "#163b42");
+          ctx.fillStyle = grad;
+          ctx.fillRect(b.x, b.y, b.w, b.h);
+
+          // Animated sunlit surface ripple bands
+          ctx.strokeStyle = "rgba(154, 240, 224, 0.28)";
+          ctx.lineWidth = 1.5;
+          for (let i = 0; i < 3; i += 1) {
+            const ry = b.y + 13 + i * 15;
+            const waveShift = Math.sin(this.ambientClock * 1.9 + b.phase + i) * 6;
+            ctx.beginPath();
+            ctx.moveTo(b.x + 12 + waveShift, ry);
+            ctx.quadraticCurveTo(b.x + b.w * 0.5, ry - 3, b.x + b.w - 12 + waveShift, ry);
+            ctx.stroke();
+          }
+
+          // Inner recess edge shadow
+          ctx.strokeStyle = "rgba(10, 24, 28, 0.55)";
+          ctx.lineWidth = 3;
+          drawRoundedRect(ctx, b.x + 1, b.y + 1, b.w - 2, b.h - 2, 4);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+          ctx.clip();
+
+          const grad = ctx.createRadialGradient(b.x - 8, b.y - 8, 4, b.x, b.y, b.radius);
+          grad.addColorStop(0, "#318087");
+          grad.addColorStop(0.65, "#1f5961");
+          grad.addColorStop(1, "#13353b");
+          ctx.fillStyle = grad;
+          ctx.fillRect(b.x - b.radius, b.y - b.radius, b.radius * 2, b.radius * 2);
+
+          // Concentric gentle oasis water ripples
+          const ripple = ((this.ambientClock * 0.5 + b.phase) % 1) * (b.radius - 6);
+          ctx.strokeStyle = `rgba(162, 245, 228, ${0.34 * (1 - ripple / b.radius)})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, 4 + ripple, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = palette.core;
+          ctx.globalAlpha = 0.12 * palette.intensity;
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, b.radius * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    /** Renders color-coded AABB & Circular colliders, zones, contact normals, and telemetry. */
+    drawCollisionDebug(ctx) {
+      const p = this.player;
+      ctx.save();
+
+      const drawCollider = (c, style) => {
+        ctx.save();
+        ctx.strokeStyle = style.stroke;
+        ctx.fillStyle = style.fill;
+        ctx.lineWidth = style.lineWidth || 1.8;
+        if (style.dashed) {
+          ctx.setLineDash([6, 4]);
+        }
+
+        if (c.shape === "aabb") {
+          ctx.fillRect(c.x, c.y, c.w, c.h);
+          ctx.strokeRect(c.x, c.y, c.w, c.h);
+        } else {
+          ctx.beginPath();
+          ctx.arc(c.x, c.y, c.radius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        if (style.label) {
+          ctx.setLineDash([]);
+          ctx.font = 'bold 9.5px "Segoe UI", monospace';
+          ctx.fillStyle = style.stroke;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          const lx = c.shape === "aabb" ? c.cx : c.x;
+          const ly = c.shape === "aabb" ? c.cy : c.y - c.radius + 10;
+          ctx.fillText(style.label, lx, ly);
+        }
+        ctx.restore();
+      };
+
+      // 1. Stone Walls (AABB)
+      for (const wall of this.colliders.walls) {
+        drawCollider(wall, {
+          stroke: "#ff7f50",
+          fill: "rgba(255, 127, 80, 0.14)",
+          label: wall.id,
+        });
+      }
+
+      // 2. Platforms (AABB - solid when below ledge, dashed when walkable above)
+      for (const plat of this.colliders.platforms) {
+        const isSolid = p.z < plat.meta.topZ - 6;
+        drawCollider(plat, {
+          stroke: "#ffb84d",
+          fill: isSolid ? "rgba(255, 184, 77, 0.2)" : "rgba(255, 184, 77, 0.06)",
+          dashed: !isSolid,
+          label: `${plat.label} (Z:${plat.meta.topZ})`,
+        });
+      }
+
+      // 3. Stair Access Zones (AABB)
+      for (const stair of this.colliders.stairs) {
+        const active = this.overlappingZones.has(stair.id);
+        drawCollider(stair, {
+          stroke: "#7bed9f",
+          fill: active ? "rgba(123, 237, 159, 0.34)" : "rgba(123, 237, 159, 0.14)",
+          dashed: true,
+          label: "STAIR",
+        });
+      }
+
+      // 4. Water Boundaries (AABB & Circle)
+      for (const water of this.colliders.water) {
+        drawCollider(water, {
+          stroke: "#38bdf8",
+          fill: "rgba(56, 189, 248, 0.2)",
+          label: water.id,
+        });
+      }
+
+      // 5. Obelisks, Stele, and Braziers (AABB & Circle)
+      for (const obj of this.colliders.obelisks) {
+        drawCollider(obj, {
+          stroke: "#ff4757",
+          fill: "rgba(255, 71, 87, 0.22)",
+          label: obj.id,
+        });
+      }
+
+      // 6. Interaction Trigger Zones (Circle)
+      for (const zone of this.colliders.interactions) {
+        const overlapping = this.overlappingZones.has(zone.id);
+        drawCollider(zone, {
+          stroke: overlapping ? "#5effa3" : "rgba(46, 213, 115, 0.72)",
+          fill: overlapping ? "rgba(46, 213, 115, 0.18)" : "rgba(46, 213, 115, 0.05)",
+          dashed: !overlapping,
+          lineWidth: overlapping ? 2.2 : 1.4,
+        });
+      }
+
+      // 7. Player Circular Footprint Collider & Velocity Vector
+      ctx.strokeStyle = "#ffffff";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.2)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      if (Math.hypot(p.vx, p.vy) > 4) {
+        ctx.strokeStyle = "#a3ff66";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x + p.vx * 0.18, p.y + p.vy * 0.18);
+        ctx.stroke();
+      }
+
+      // 8. Active Collision Contact Points & Normals
+      for (const col of this.activeCollisions) {
+        ctx.fillStyle = "#ffdd59";
+        ctx.beginPath();
+        ctx.arc(col.x, col.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = "#ffdd59";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(col.x, col.y);
+        ctx.lineTo(col.x + col.nx * 22, col.y + col.ny * 22);
+        ctx.stroke();
+      }
+
+      // 9. Compact Debug Telemetry Panel (bottom-left inside court)
+      const panelX = 20;
+      const panelY = LOGICAL_HEIGHT - 126;
+      ctx.fillStyle = "rgba(14, 10, 7, 0.84)";
+      ctx.strokeStyle = "rgba(223, 184, 122, 0.45)";
+      ctx.lineWidth = 1.2;
+      drawRoundedRect(ctx, panelX, panelY, 276, 104, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = 'bold 11px "Segoe UI", monospace';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = "#f4dfba";
+      ctx.fillText("COLLISION DEBUG [C]", panelX + 10, panelY + 8);
+
+      ctx.font = '10.5px "Segoe UI", monospace';
+      ctx.fillStyle = "#ff7f50";
+      ctx.fillText("■ Walls", panelX + 10, panelY + 28);
+      ctx.fillStyle = "#ffb84d";
+      ctx.fillText("■ Platforms", panelX + 74, panelY + 28);
+      ctx.fillStyle = "#7bed9f";
+      ctx.fillText("■ Stairs", panelX + 154, panelY + 28);
+      ctx.fillStyle = "#ff4757";
+      ctx.fillText("■ Obelisks", panelX + 10, panelY + 46);
+      ctx.fillStyle = "#38bdf8";
+      ctx.fillText("■ Water", panelX + 86, panelY + 46);
+      ctx.fillStyle = "#2ed573";
+      ctx.fillText("◯ Interact", panelX + 154, panelY + 46);
+
+      ctx.fillStyle = "#d8c3a2";
+      const hitNames =
+        this.activeCollisions.length > 0
+          ? this.activeCollisions.map((c) => c.id).join(", ")
+          : "none";
+      const zoneName = this.nearestInteractable ? this.nearestInteractable.id : "none";
+      ctx.fillText(`Pos: (${Math.round(p.x)}, ${Math.round(p.y)}) Z:${Math.round(p.z)} (G:${p.groundZ})`, panelX + 10, panelY + 66);
+      ctx.fillText(`Hits: ${hitNames} | Zone: ${zoneName}`, panelX + 10, panelY + 83);
 
       ctx.restore();
     }

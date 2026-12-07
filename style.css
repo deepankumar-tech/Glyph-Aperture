@@ -220,6 +220,12 @@ body {
   border-color: var(--sand-gold);
 }
 
+.mini-btn.active {
+  background: rgba(73, 227, 198, 0.22);
+  border-color: var(--glyph-teal);
+  color: #a8fff0;
+}
+
 /* Overlays */
 .overlay {
   position: absolute;
