@@ -30,10 +30,18 @@
         </div>
       </header>
 
-      <!-- Phase 4 Collision Detection Controls Bar (subtle bottom bar during PLAYING) -->
-      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 4 Collision Controls">
-        <span class="phase-tag">PHASE 4 · COLLISIONS</span>
-        <span class="phase-hint">[WASD/Arrows] Move · [Space] Leap · [E] Interact · [C] Debug Colliders</span>
+      <!-- Contextual Interaction Instruction Banner (visible during PLAYING) -->
+      <div id="context-banner" class="context-banner hidden" aria-live="polite">
+        <span id="context-badge" class="context-badge">EXPLORE</span>
+        <span id="context-text" class="context-text">
+          Approach the West or East Interactive Obelisk and press <kbd>SPACE</kbd> to align its mechanism.
+        </span>
+      </div>
+
+      <!-- Phase 5 Interaction Obelisks Controls Bar (subtle bottom bar during PLAYING) -->
+      <aside id="phase-controls" class="phase-controls hidden" aria-label="Phase 5 Obelisk Controls">
+        <span class="phase-tag">PHASE 5 · OBELISKS</span>
+        <span class="phase-hint">[WASD/Arrows] Move · [Space] Interact / Leap · [C] Colliders</span>
         <div class="phase-actions">
           <button id="btn-toggle-debug" class="mini-btn" type="button" aria-pressed="false">Colliders</button>
           <button id="btn-preview-victory" class="mini-btn" type="button">Victory</button>
@@ -45,10 +53,10 @@
       <section id="overlay-menu" class="overlay active" role="dialog" aria-labelledby="menu-title">
         <div class="tablet-card">
           <div class="tablet-emblem" aria-hidden="true">◈</div>
-          <p class="tablet-kicker">PHASE IV · TEMPLE BOUNDARIES</p>
+          <p class="tablet-kicker">PHASE V · INTERACTIVE OBELISKS</p>
           <h1 id="menu-title" class="tablet-title">GLYPH APERTURE CONTROL</h1>
           <p class="tablet-subtitle">
-            Navigate the sandstone temple walls, elevated stone platforms, obelisks, sacred water basins, and glyph interaction zones.
+            Approach the twin West and East sandstone obelisks and press SPACE to rotate their glyph mechanisms into harmonic activation.
           </p>
           <div class="tablet-actions">
             <button id="btn-start" class="stone-btn primary" type="button">ENTER THE COURT</button>

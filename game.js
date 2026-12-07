@@ -227,6 +227,9 @@
         hudBadge: document.getElementById("hud-state-badge"),
         hudTimer: document.getElementById("hud-timer"),
         phaseControls: document.getElementById("phase-controls"),
+        contextBanner: document.getElementById("context-banner"),
+        contextBadge: document.getElementById("context-badge"),
+        contextText: document.getElementById("context-text"),
         victoryTime: document.getElementById("victory-time"),
         gameoverTime: document.getElementById("gameover-time"),
         overlays: {
@@ -259,7 +262,7 @@
 
       this.stonePlatforms = this.createStonePlatforms();
       this.obelisks = this.createObelisks();
-      this.platformStele = this.createPlatformStele();
+      this.interactiveObelisks = this.createInteractiveObelisks();
       this.braziers = this.createBraziers();
       this.waterBasins = this.createWaterBasins();
       this.carvedFloorGlyphs = this.createCarvedFloorGlyphs();
@@ -407,11 +410,45 @@
       ];
     }
 
-    /** Defines carved glyph stele atop the West and East stone platforms. */
-    createPlatformStele() {
+    /** Creates the two large interactive sandstone obelisks with independent state, radius, rotation, and activation. */
+    createInteractiveObelisks() {
       return [
-        { id: "W-STELE", x: 194, y: 436, w: 46, h: 74, glyphType: "eye", phase: 2.0, pulseBoost: 0 },
-        { id: "E-STELE", x: 1086, y: 436, w: 46, h: 74, glyphType: "eye", phase: 3.6, pulseBoost: 0 },
+        {
+          id: "WEST-OBELISK",
+          name: "West Solar Obelisk",
+          x: 194,
+          y: 454,
+          baseW: 66,
+          topW: 38,
+          height: 176,
+          glyphType: "sun",
+          interactionRadius: 136,
+          rotation: 0,
+          displayRotation: 0,
+          targetRotation: 90,
+          state: "DORMANT",
+          activated: false,
+          phase: 1.5,
+          pulseBoost: 0,
+        },
+        {
+          id: "EAST-OBELISK",
+          name: "East Lunar Obelisk",
+          x: 1086,
+          y: 454,
+          baseW: 66,
+          topW: 38,
+          height: 176,
+          glyphType: "diamond",
+          interactionRadius: 136,
+          rotation: 0,
+          displayRotation: 0,
+          targetRotation: 270,
+          state: "DORMANT",
+          activated: false,
+          phase: 3.4,
+          pulseBoost: 0,
+        },
       ];
     }
 
@@ -571,16 +608,16 @@
               label: ob.id,
             })
         ),
-        ...this.platformStele.map(
-          (st) =>
+        ...this.interactiveObelisks.map(
+          (iob) =>
             new AABBCollider({
-              id: st.id,
-              kind: "stele",
-              x: st.x - st.w / 2 - 2,
-              y: st.y + st.h * 0.3 - 12,
-              w: st.w + 4,
-              h: 24,
-              label: st.id,
+              id: iob.id,
+              kind: "obelisk",
+              x: iob.x - iob.baseW / 2 - 4,
+              y: iob.y - 16,
+              w: iob.baseW + 8,
+              h: 28,
+              label: iob.id,
             })
         ),
         ...this.braziers.map(
@@ -639,16 +676,20 @@
               meta: { promptY: ob.y - ob.height - 34, ref: ob },
             })
         ),
-        ...this.platformStele.map(
-          (st) =>
+        ...this.interactiveObelisks.map(
+          (iob) =>
             new CircleCollider({
-              id: `ZONE-${st.id}`,
+              id: `ZONE-${iob.id}`,
               kind: "interaction",
-              x: st.x,
-              y: st.y,
-              radius: 88,
-              label: st.id,
-              meta: { promptY: st.y - st.h * 0.5 - 26, ref: st },
+              x: iob.x,
+              y: iob.y,
+              radius: iob.interactionRadius,
+              label: iob.name,
+              meta: {
+                promptY: iob.y - iob.height - 46,
+                ref: iob,
+                isMechanism: true,
+              },
             })
         ),
       ];
@@ -1312,6 +1353,13 @@
           this.keysDown.add(key);
 
           if (key === " " && !event.repeat) {
+            const activeObelisk = this.getInteractiveObeliskInRange();
+            if (activeObelisk) {
+              this.interactWithObelisk(activeObelisk);
+            } else {
+              this.tryPlayerLeap();
+            }
+          } else if (key === "shift" && !event.repeat) {
             this.tryPlayerLeap();
           } else if ((key === "e" || key === "f") && !event.repeat) {
             this.triggerPlayerInteraction();
@@ -1389,9 +1437,8 @@
       for (const ob of this.obelisks) {
         ob.pulseBoost = 0;
       }
-      for (const st of this.platformStele) {
-        st.pulseBoost = 0;
-      }
+      this.interactiveObelisks = this.createInteractiveObelisks();
+      this.colliders = this.buildCollisionWorld();
       this.setState(targetState);
     }
 
@@ -1418,6 +1465,10 @@
       const showHud = nextState === GameState.PLAYING || nextState === GameState.PAUSED;
       this.ui.hud.classList.toggle("hidden", !showHud);
       this.ui.phaseControls.classList.toggle("hidden", nextState !== GameState.PLAYING);
+      this.ui.contextBanner.classList.toggle("hidden", nextState !== GameState.PLAYING);
+      if (nextState === GameState.PLAYING) {
+        this.updateContextualBanner();
+      }
 
       this.ui.hudBadge.textContent = nextState;
       this.ui.hudBadge.classList.toggle("paused", nextState === GameState.PAUSED);
@@ -1475,20 +1526,34 @@
       for (const ob of this.obelisks) {
         ob.pulseBoost = Math.max(0, ob.pulseBoost - dt * 1.4);
       }
-      for (const st of this.platformStele) {
-        st.pulseBoost = Math.max(0, st.pulseBoost - dt * 1.4);
+      for (const iob of this.interactiveObelisks) {
+        iob.pulseBoost = Math.max(0, iob.pulseBoost - dt * 1.35);
+        // Shortest-angle smooth interpolation for obelisk dial rotation
+        let diff = ((iob.rotation - iob.displayRotation + 540) % 360) - 180;
+        if (Math.abs(diff) < 0.25) {
+          iob.displayRotation = iob.rotation;
+        } else {
+          iob.displayRotation = (iob.displayRotation + diff * (1 - Math.exp(-10 * dt)) + 360) % 360;
+        }
+      }
+
+      if (this.state === GameState.PLAYING) {
+        this.updateContextualBanner();
       }
 
       this.updatePlayerParticles(dt);
       this.updateInteractPulses(dt);
 
+      const bothActive = this.interactiveObelisks.every((iob) => iob.activated);
       const ringMultiplier =
         this.state === GameState.VICTORY
           ? 2.2
           : this.state === GameState.GAME_OVER
             ? 0.15
             : this.state === GameState.PLAYING
-              ? 1.0
+              ? bothActive
+                ? 1.75
+                : 1.0
               : 0.45;
 
       for (const ring of this.apertureRings) {
@@ -1542,8 +1607,107 @@
       }
     }
 
+    /** Returns the interactive sandstone obelisk if the player is inside its interactionRadius. */
+    getInteractiveObeliskInRange() {
+      const p = this.player;
+      let closest = null;
+      let closestDist = Infinity;
+      for (const iob of this.interactiveObelisks) {
+        const dist = Math.hypot(iob.x - p.x, iob.y - p.y);
+        if (dist <= iob.interactionRadius + p.radius && dist < closestDist) {
+          closest = iob;
+          closestDist = dist;
+        }
+      }
+      return closest;
+    }
+
+    /** Rotates an interactive obelisk mechanism (+90°), updating its state and activation status. */
+    interactWithObelisk(iob) {
+      iob.rotation = (iob.rotation + 90) % 360;
+      iob.activated = iob.rotation === iob.targetRotation;
+      iob.state = iob.activated ? "ACTIVE" : iob.rotation === 0 ? "DORMANT" : "TUNING";
+      iob.pulseBoost = 1.0;
+
+      const p = this.player;
+      p.interactTimer = p.interactDuration;
+      p.animState = "interaction";
+      const dx = iob.x - p.x;
+      const dy = iob.y - p.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1) {
+        p.facingX = dx / dist;
+        p.facingY = dy / dist;
+        if (Math.abs(p.facingX) > 0.15) {
+          p.facingDir = p.facingX >= 0 ? 1 : -1;
+        }
+      }
+
+      const pulseColor = iob.activated ? "#49e3c6" : "#f4c870";
+      this.interactPulses.push({
+        x: iob.x,
+        y: iob.y - 12,
+        radius: 26,
+        maxRadius: iob.interactionRadius,
+        life: 0,
+        duration: 0.52,
+        color: pulseColor,
+      });
+
+      for (let i = 0; i < 12; i += 1) {
+        const a = (i / 12) * Math.PI * 2;
+        const speed = 52 + (i % 3) * 24;
+        p.particles.push({
+          x: p.x + p.facingX * 10,
+          y: p.y - p.z - 22,
+          vx: Math.cos(a) * speed,
+          vy: Math.sin(a) * speed * 0.7 - 16,
+          life: 0,
+          duration: 0.42,
+          size: 2.5,
+          color: pulseColor,
+          isGlyph: true,
+        });
+      }
+
+      this.updateContextualBanner();
+    }
+
+    /** Updates the top contextual instruction banner based on player proximity and obelisk states. */
+    updateContextualBanner() {
+      const iob = this.getInteractiveObeliskInRange();
+      const activeCount = this.interactiveObelisks.filter((item) => item.activated).length;
+
+      if (iob) {
+        this.ui.contextBanner.classList.add("in-range");
+        this.ui.contextBadge.textContent = iob.state;
+        this.ui.contextBadge.classList.toggle("active", iob.activated);
+        const actionVerb = iob.activated ? "cycle mechanism" : "rotate +90°";
+        this.ui.contextText.innerHTML =
+          `<strong>${iob.name}</strong> · Rot: ${iob.rotation}° (Target ${iob.targetRotation}°) · ` +
+          `Status: <strong>${iob.activated ? "ACTIVATED" : "INACTIVE"}</strong> · Press <kbd>SPACE</kbd> to ${actionVerb}`;
+      } else {
+        this.ui.contextBanner.classList.remove("in-range");
+        this.ui.contextBadge.textContent = `${activeCount}/2 ACTIVE`;
+        this.ui.contextBadge.classList.toggle("active", activeCount === 2);
+        if (activeCount === 2) {
+          this.ui.contextText.innerHTML =
+            "Both interactive obelisks are <strong>ACTIVE</strong> — central Aperture Seal resonating at full power.";
+        } else {
+          this.ui.contextText.innerHTML =
+            "Approach the <strong>West</strong> or <strong>East</strong> Interactive Obelisk and press <kbd>SPACE</kbd> to align its mechanism.";
+        }
+      }
+    }
+
     /** Triggers the player's interaction/channeling animation and pulses nearby monuments. */
     triggerPlayerInteraction() {
+      const iob = this.getInteractiveObeliskInRange();
+      if (iob) {
+        this.interactWithObelisk(iob);
+        return;
+      }
+
       const p = this.player;
       p.interactTimer = p.interactDuration;
       p.animState = "interaction";
@@ -1957,11 +2121,38 @@
         ctx.lineTo(COURT_BOUNDS.centerX, COURT_BOUNDS.centerY);
         ctx.stroke();
       }
-      for (const st of this.platformStele) {
+
+      // Interactive Obelisk interaction-radius rings + harmonic energy beams
+      for (const iob of this.interactiveObelisks) {
+        const inRange =
+          this.state === GameState.PLAYING &&
+          Math.hypot(iob.x - this.player.x, iob.y - this.player.y) <= iob.interactionRadius + this.player.radius;
+
+        ctx.save();
+        ctx.setLineDash(inRange ? [10, 6] : [5, 8]);
+        ctx.lineDashOffset = inRange ? -this.ambientClock * 22 : 0;
+        ctx.strokeStyle = iob.activated ? "#49e3c6" : inRange ? "#f2ce7e" : "rgba(223, 184, 122, 0.32)";
+        ctx.globalAlpha = inRange ? 0.65 : iob.activated ? 0.42 : 0.25;
+        ctx.lineWidth = inRange ? 2.2 : 1.4;
         ctx.beginPath();
-        ctx.moveTo(st.x, st.y);
+        ctx.arc(iob.x, iob.y, iob.interactionRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Harmonic energy channel linking each interactive obelisk to the central aperture
+        ctx.save();
+        ctx.strokeStyle = iob.activated ? "#49e3c6" : iob.state === "TUNING" ? "#f0c87e" : palette.core;
+        ctx.globalAlpha = iob.activated ? 0.65 + 0.25 * pulse : iob.state === "TUNING" ? 0.28 : 0.14;
+        ctx.lineWidth = iob.activated ? 4 : 2;
+        if (iob.activated) {
+          ctx.shadowColor = "#49e3c6";
+          ctx.shadowBlur = 12;
+        }
+        ctx.beginPath();
+        ctx.moveTo(iob.x, iob.y);
         ctx.lineTo(COURT_BOUNDS.centerX, COURT_BOUNDS.centerY);
         ctx.stroke();
+        ctx.restore();
       }
 
       // Carved floor glyph ring medallions
@@ -2160,12 +2351,12 @@
       ctx.restore();
     }
 
-    /** Depth-sorts obelisks, stele, braziers, and the player by foot Y coordinate. */
+    /** Depth-sorts architectural obelisks, interactive obelisks, braziers, and player by Y. */
     drawDepthSortedEntities(ctx, palette) {
       const drawables = [
-        ...this.platformStele.map((st) => ({
-          sortY: st.y + st.h * 0.35,
-          draw: () => this.drawSinglePlatformStele(ctx, st, palette),
+        ...this.interactiveObelisks.map((iob) => ({
+          sortY: iob.y,
+          draw: () => this.drawSingleInteractiveObelisk(ctx, iob, palette),
         })),
         ...this.obelisks.map((ob) => ({
           sortY: ob.y,
@@ -2187,57 +2378,13 @@
       }
     }
 
-    /** Renders a single carved stone stele atop the East/West platforms. */
-    drawSinglePlatformStele(ctx, m, palette) {
-      const left = m.x - m.w / 2;
-      const top = m.y - m.h / 2;
-
-      ctx.save();
-
-      // Angled shadow cast across the elevated platform
-      ctx.fillStyle = "rgba(22, 12, 5, 0.42)";
-      ctx.beginPath();
-      ctx.moveTo(left + m.w, top + 10);
-      ctx.lineTo(left + m.w + 22, top + 28);
-      ctx.lineTo(left + m.w + 22, top + m.h + 10);
-      ctx.lineTo(left + 12, top + m.h + 10);
-      ctx.lineTo(left, top + m.h);
-      ctx.closePath();
-      ctx.fill();
-
-      // Stele plinth
-      ctx.fillStyle = "#6e4b28";
-      ctx.strokeStyle = "#311e0e";
-      ctx.lineWidth = 2;
-      drawRoundedRect(ctx, left - 5, top + m.h - 14, m.w + 10, 18, 4);
-      ctx.fill();
-      ctx.stroke();
-
-      // Stele sandstone body
-      const bodyGrad = ctx.createLinearGradient(left, top, left + m.w, top + m.h);
-      bodyGrad.addColorStop(0, "#ddb277");
-      bodyGrad.addColorStop(0.55, "#b38249");
-      bodyGrad.addColorStop(1, "#7c542b");
-      ctx.fillStyle = bodyGrad;
-      drawRoundedRect(ctx, left, top, m.w, m.h - 4, 5);
-      ctx.fill();
-      ctx.stroke();
-
-      const pulse = 0.68 + 0.32 * Math.sin(this.ambientClock * 2.4 + m.phase) + m.pulseBoost * 0.65;
-      this.drawCarvedGlyphSymbol(ctx, m.x, m.y - 4, 12, m.glyphType, palette, pulse);
-
-      ctx.restore();
-    }
-
-    /** Renders a single tapered ancient sandstone obelisk with carved glyph column. */
-    drawSingleObelisk(ctx, ob, palette) {
+    /** Shared sandstone obelisk plinth, tapered shaft, and pyramidion renderer. */
+    drawObeliskStructure(ctx, ob, capstoneTint, accentColor) {
       const baseY = ob.y;
       const topY = baseY - ob.height;
-      const apexY = topY - 22;
+      const apexY = topY - 24;
       const halfB = ob.baseW / 2;
       const halfT = ob.topW / 2;
-
-      ctx.save();
 
       // Long diagonal desert sunlight cast shadow
       ctx.fillStyle = "rgba(22, 12, 5, 0.38)";
@@ -2296,8 +2443,8 @@
       ctx.closePath();
       ctx.stroke();
 
-      // Pyramidion capstone (gilded sunlit left side, weathered bronze right side)
-      ctx.fillStyle = "#f2ce88";
+      // Pyramidion capstone
+      ctx.fillStyle = capstoneTint || "#f2ce88";
       ctx.beginPath();
       ctx.moveTo(ob.x - halfT, topY);
       ctx.lineTo(ob.x, apexY);
@@ -2305,7 +2452,7 @@
       ctx.closePath();
       ctx.fill();
 
-      ctx.fillStyle = "#a77a3f";
+      ctx.fillStyle = accentColor || "#a77a3f";
       ctx.beginPath();
       ctx.moveTo(ob.x + 2, topY);
       ctx.lineTo(ob.x, apexY);
@@ -2321,8 +2468,111 @@
       ctx.moveTo(ob.x, apexY);
       ctx.lineTo(ob.x + 4, baseY - 10);
       ctx.stroke();
+    }
 
-      // Carved vertical glyph column down the obelisk shaft
+    /** Renders one of the two large interactive sandstone obelisks with dial rotation and state glow. */
+    drawSingleInteractiveObelisk(ctx, ob, palette) {
+      const topY = ob.y - ob.height;
+      const apexY = topY - 24;
+      const stateColor = ob.activated ? "#49e3c6" : ob.state === "TUNING" ? "#f2cb6e" : "#c89454";
+      const statePalette = {
+        core: stateColor,
+        glow: ob.activated ? "rgba(73, 227, 198, 0.58)" : "rgba(242, 203, 110, 0.4)",
+        intensity: ob.activated ? 1.0 : ob.state === "TUNING" ? 0.78 : 0.42,
+      };
+
+      ctx.save();
+
+      // Rotating bronze & carved stone alignment dial collar around base
+      ctx.save();
+      ctx.translate(ob.x, ob.y + 4);
+      ctx.scale(1, 0.52);
+
+      ctx.strokeStyle = "#4d3119";
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.arc(0, 0, 50, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Target alignment notch marker (0° = North -> -90° in canvas radians)
+      const targetRad = ((ob.targetRotation - 90) * Math.PI) / 180;
+      ctx.fillStyle = ob.activated ? "#49e3c6" : "#f5d78e";
+      ctx.beginPath();
+      ctx.arc(Math.cos(targetRad) * 50, Math.sin(targetRad) * 50, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#241509";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Smoothly rotating dial pointer reflecting ob.displayRotation
+      const dispRad = ((ob.displayRotation - 90) * Math.PI) / 180;
+      ctx.strokeStyle = stateColor;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(dispRad) * 46, Math.sin(dispRad) * 46);
+      ctx.stroke();
+
+      ctx.fillStyle = stateColor;
+      ctx.beginPath();
+      ctx.arc(Math.cos(dispRad) * 46, Math.sin(dispRad) * 46, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Obelisk body & pyramidion
+      const capLeft = ob.activated ? "#7cfbe3" : ob.state === "TUNING" ? "#f9dc8e" : "#eac488";
+      const capRight = ob.activated ? "#2ea892" : ob.state === "TUNING" ? "#b98d3c" : "#8d6334";
+      this.drawObeliskStructure(ctx, ob, capLeft, capRight);
+
+      // Activation crown aura at apex when ACTIVE or pulsing
+      if (ob.activated || ob.pulseBoost > 0.05) {
+        const auraR = 28 + ob.pulseBoost * 16;
+        const aura = ctx.createRadialGradient(ob.x, apexY, 2, ob.x, apexY, auraR);
+        aura.addColorStop(0, stateColor);
+        aura.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.globalAlpha = ob.activated ? 0.65 : ob.pulseBoost * 0.65;
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(ob.x, apexY, auraR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+
+      // Carved primary glyph + directional rotation chevron on the shaft
+      const pulse = 0.68 + 0.32 * Math.sin(this.ambientClock * 2.5 + ob.phase) + ob.pulseBoost * 0.65;
+      this.drawCarvedGlyphSymbol(ctx, ob.x - 6, topY + 42, 11, ob.glyphType, statePalette, pulse);
+      this.drawCarvedGlyphSymbol(ctx, ob.x - 6, topY + 84, 9.5, "triad", statePalette, pulse);
+
+      // Rotating dial medallion inlaid on lower obelisk face
+      ctx.save();
+      ctx.translate(ob.x - 6, topY + 126);
+      ctx.strokeStyle = "#3a220e";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 12, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.rotate((ob.displayRotation * Math.PI) / 180);
+      ctx.strokeStyle = stateColor;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(0, 5);
+      ctx.lineTo(0, -10);
+      ctx.moveTo(-4, -5);
+      ctx.lineTo(0, -10);
+      ctx.lineTo(4, -5);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.restore();
+    }
+
+    /** Renders a single corner architectural sandstone obelisk with carved glyph column. */
+    drawSingleObelisk(ctx, ob, palette) {
+      const topY = ob.y - ob.height;
+      ctx.save();
+      this.drawObeliskStructure(ctx, ob, "#f2ce88", "#a77a3f");
+
       ob.glyphs.forEach((glyphType, idx) => {
         const gy = topY + 28 + idx * 34;
         const pulse =
@@ -2584,13 +2834,50 @@
       ctx.restore();
     }
 
-    /** Draws a subtle [E] rune prompt over the nearest monument within interaction range. */
+    /** Draws contextual interaction instructions above the approached obelisk or monument. */
     drawInteractPrompt(ctx, palette) {
-      if (this.state !== GameState.PLAYING || !this.nearestInteractable) {
+      if (this.state !== GameState.PLAYING) {
         return;
       }
-      const target = this.nearestInteractable;
+
+      const activeOb = this.getInteractiveObeliskInRange();
       const bob = Math.sin(this.ambientClock * 4.2) * 3;
+
+      if (activeOb) {
+        const px = clamp(activeOb.x, 140, LOGICAL_WIDTH - 140);
+        const py = Math.max(96, activeOb.y - activeOb.height - 56 + bob);
+        const accent = activeOb.activated ? "#49e3c6" : activeOb.state === "TUNING" ? "#f2cb6e" : "#dfb87a";
+
+        ctx.save();
+        ctx.fillStyle = "rgba(18, 12, 8, 0.92)";
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.8;
+        drawRoundedRect(ctx, px - 104, py - 24, 208, 48, 7);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = accent;
+        ctx.font = 'bold 10.5px "Segoe UI", sans-serif';
+        ctx.fillText(
+          `${activeOb.state} · ROT ${activeOb.rotation}° / ${activeOb.targetRotation}°`,
+          px,
+          py - 10
+        );
+
+        ctx.fillStyle = "#f4dfba";
+        ctx.font = 'bold 11.5px "Segoe UI", sans-serif';
+        ctx.fillText("[SPACE] Rotate Mechanism (+90°)", px, py + 10);
+        ctx.restore();
+        return;
+      }
+
+      if (!this.nearestInteractable) {
+        return;
+      }
+
+      const target = this.nearestInteractable;
       const px = target.x;
       const py = target.promptY + bob;
 
