@@ -130,6 +130,12 @@
       this.dustMotes = this.createDustMotes(64);
       this.windRibbons = this.createWindRibbons(6);
 
+      // Phase 3: Controllable player character & keyboard input state
+      this.keysDown = new Set();
+      this.player = this.createPlayer();
+      this.interactPulses = [];
+      this.nearestInteractable = null;
+
       // Offscreen cached background & static masonry buffers
       this.bgLayers = this.buildParallaxBackgroundLayers();
       this.staticTempleCanvas = createLayerCanvas(LOGICAL_WIDTH, LOGICAL_HEIGHT);
@@ -211,7 +217,7 @@
       ];
     }
 
-    /** Defines four towering tapered ancient obelisks framing the temple court. */
+    /** Creates the four towering tapered ancient sandstone obelisks with phase + pulse state. */
     createObelisks() {
       return [
         {
@@ -223,6 +229,7 @@
           height: 146,
           glyphs: ["sun", "triad", "chevron"],
           phase: 0.0,
+          pulseBoost: 0,
         },
         {
           id: "NE-OBELISK",
@@ -233,6 +240,7 @@
           height: 146,
           glyphs: ["sun", "diamond", "chevron"],
           phase: 1.4,
+          pulseBoost: 0,
         },
         {
           id: "SW-OBELISK",
@@ -243,6 +251,7 @@
           height: 152,
           glyphs: ["diamond", "wave", "triad"],
           phase: 2.8,
+          pulseBoost: 0,
         },
         {
           id: "SE-OBELISK",
@@ -253,6 +262,7 @@
           height: 152,
           glyphs: ["triad", "wave", "diamond"],
           phase: 4.2,
+          pulseBoost: 0,
         },
       ];
     }
@@ -260,9 +270,34 @@
     /** Defines carved glyph stele atop the West and East stone platforms. */
     createPlatformStele() {
       return [
-        { id: "W-STELE", x: 194, y: 436, w: 46, h: 74, glyphType: "eye", phase: 2.0 },
-        { id: "E-STELE", x: 1086, y: 436, w: 46, h: 74, glyphType: "eye", phase: 3.6 },
+        { id: "W-STELE", x: 194, y: 436, w: 46, h: 74, glyphType: "eye", phase: 2.0, pulseBoost: 0 },
+        { id: "E-STELE", x: 1086, y: 436, w: 46, h: 74, glyphType: "eye", phase: 3.6, pulseBoost: 0 },
       ];
+    }
+
+    /** Creates the controllable Sanctum Adept player state. */
+    createPlayer() {
+      return {
+        x: COURT_BOUNDS.centerX,
+        y: 576,
+        z: 0,
+        groundZ: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        radius: 15,
+        facingX: 0,
+        facingY: -1,
+        facingDir: 1,
+        animState: "idle",
+        animTime: 0,
+        walkCycle: 0,
+        interactTimer: 0,
+        interactDuration: 0.55,
+        landSquash: 0,
+        stepDustTimer: 0,
+        particles: [],
+      };
     }
 
     /** Creates four pedestal braziers along the temple corners. */
@@ -890,28 +925,43 @@
         }
       });
 
+      window.addEventListener("blur", () => {
+        this.keysDown.clear();
+      });
+
+      window.addEventListener("keyup", (event) => {
+        this.keysDown.delete(event.key.toLowerCase());
+      });
+
       window.addEventListener("keydown", (event) => {
         const key = event.key.toLowerCase();
 
-        if (this.state === GameState.MENU && (key === "enter" || key === " ")) {
+        if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) {
           event.preventDefault();
+        }
+
+        if (this.state === GameState.MENU && (key === "enter" || key === " ")) {
           this.initGame(GameState.PLAYING);
           return;
         }
 
         if (key === "p" || key === "escape") {
           if (this.state === GameState.PLAYING) {
-            event.preventDefault();
             this.setState(GameState.PAUSED);
           } else if (this.state === GameState.PAUSED) {
-            event.preventDefault();
             this.setState(GameState.PLAYING);
           }
           return;
         }
 
         if (this.state === GameState.PLAYING) {
-          if (key === "v") {
+          this.keysDown.add(key);
+
+          if (key === " " && !event.repeat) {
+            this.tryPlayerLeap();
+          } else if ((key === "e" || key === "f") && !event.repeat) {
+            this.triggerPlayerInteraction();
+          } else if (key === "v") {
             this.setState(GameState.VICTORY);
           } else if (key === "g") {
             this.setState(GameState.GAME_OVER);
@@ -923,7 +973,6 @@
 
         if (this.state === GameState.VICTORY || this.state === GameState.GAME_OVER) {
           if (key === "enter" || key === " ") {
-            event.preventDefault();
             this.initGame(GameState.PLAYING);
           } else if (key === "m") {
             this.initGame(GameState.MENU);
@@ -968,12 +1017,22 @@
       this.scaleY = backingH / LOGICAL_HEIGHT;
     }
 
-    /** Resets court simulation state and transitions into the target game state. */
+    /** Resets court simulation state, player character, and transitions state. */
     initGame(targetState = GameState.PLAYING) {
       this.elapsedPlayTime = 0;
       this.apertureRings[0].angle = 0;
       this.apertureRings[1].angle = 0.4;
       this.apertureRings[2].angle = 0.9;
+      this.player = this.createPlayer();
+      this.interactPulses = [];
+      this.nearestInteractable = null;
+      this.keysDown.clear();
+      for (const ob of this.obelisks) {
+        ob.pulseBoost = 0;
+      }
+      for (const st of this.platformStele) {
+        st.pulseBoost = 0;
+      }
       this.setState(targetState);
     }
 
@@ -985,6 +1044,11 @@
 
       this.state = nextState;
       this.stateFlash = 1;
+      if (nextState !== GameState.PLAYING) {
+        this.keysDown.clear();
+      } else if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
 
       for (const [stateKey, overlayEl] of Object.entries(this.ui.overlays)) {
         const isActive = stateKey === nextState;
@@ -1044,7 +1108,20 @@
       if (this.state === GameState.PLAYING) {
         this.elapsedPlayTime += dt;
         this.ui.hudTimer.textContent = formatTime(this.elapsedPlayTime);
+        this.updatePlayer(dt);
+      } else {
+        this.player.animTime += dt;
       }
+
+      for (const ob of this.obelisks) {
+        ob.pulseBoost = Math.max(0, ob.pulseBoost - dt * 1.4);
+      }
+      for (const st of this.platformStele) {
+        st.pulseBoost = Math.max(0, st.pulseBoost - dt * 1.4);
+      }
+
+      this.updatePlayerParticles(dt);
+      this.updateInteractPulses(dt);
 
       const ringMultiplier =
         this.state === GameState.VICTORY
@@ -1079,6 +1156,347 @@
           mote.y = -12;
         }
       }
+    }
+
+    /** Returns ground elevation height (px) for the stone platform under (x, y). */
+    getGroundElevation(x, y) {
+      let maxElev = 0;
+      for (const p of this.stonePlatforms) {
+        if (x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) {
+          if (p.id === "west-tier-2" || p.id === "east-tier-2") {
+            maxElev = Math.max(maxElev, 18);
+          } else {
+            maxElev = Math.max(maxElev, p.elevation);
+          }
+        }
+      }
+      return maxElev;
+    }
+
+    /** Triggers an upward leap impulse when grounded on a court floor or platform. */
+    tryPlayerLeap() {
+      const p = this.player;
+      if (p.z <= p.groundZ + 1.5) {
+        p.vz = 370;
+        p.landSquash = -0.18;
+        this.spawnSandPuff(p.x, p.y - p.groundZ, 6);
+      }
+    }
+
+    /** Triggers the player's interaction/channeling animation and pulses nearby monuments. */
+    triggerPlayerInteraction() {
+      const p = this.player;
+      p.interactTimer = p.interactDuration;
+      p.animState = "interaction";
+
+      const target = this.findNearestInteractable();
+      if (target) {
+        const dx = target.x - p.x;
+        const dy = target.y - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 1) {
+          p.facingX = dx / dist;
+          p.facingY = dy / dist;
+          if (Math.abs(p.facingX) > 0.15) {
+            p.facingDir = p.facingX >= 0 ? 1 : -1;
+          }
+        }
+        if (target.ref) {
+          target.ref.pulseBoost = 1.0;
+        }
+      }
+
+      const palette = this.getGlyphPalette();
+      this.interactPulses.push({
+        x: p.x + p.facingX * 14,
+        y: p.y - p.z - 22 + p.facingY * 8,
+        radius: 10,
+        maxRadius: 88,
+        life: 0,
+        duration: 0.48,
+        color: palette.core,
+      });
+
+      for (let i = 0; i < 10; i += 1) {
+        const a = (i / 10) * Math.PI * 2;
+        const speed = 48 + (i % 3) * 26;
+        p.particles.push({
+          x: p.x + p.facingX * 10,
+          y: p.y - p.z - 22,
+          vx: Math.cos(a) * speed,
+          vy: Math.sin(a) * speed * 0.7 - 14,
+          life: 0,
+          duration: 0.38 + (i % 2) * 0.12,
+          size: 2.4,
+          color: palette.core,
+          isGlyph: true,
+        });
+      }
+    }
+
+    /** Finds the closest obelisk, platform stele, or central aperture within reach. */
+    findNearestInteractable() {
+      const p = this.player;
+      const maxRange = 135;
+      let best = null;
+      let bestDist = maxRange;
+
+      const candidates = [
+        {
+          id: "APERTURE SEAL",
+          x: COURT_BOUNDS.centerX,
+          y: COURT_BOUNDS.centerY,
+          promptY: COURT_BOUNDS.centerY - 56,
+          ref: null,
+        },
+        ...this.obelisks.map((ob) => ({
+          id: ob.id,
+          x: ob.x,
+          y: ob.y,
+          promptY: ob.y - ob.height - 34,
+          ref: ob,
+        })),
+        ...this.platformStele.map((st) => ({
+          id: st.id,
+          x: st.x,
+          y: st.y,
+          promptY: st.y - st.h * 0.5 - 26,
+          ref: st,
+        })),
+      ];
+
+      for (const item of candidates) {
+        const d = Math.hypot(item.x - p.x, item.y - p.y);
+        if (d < bestDist) {
+          bestDist = d;
+          best = item;
+        }
+      }
+      return best;
+    }
+
+    spawnSandPuff(x, y, count = 4) {
+      for (let i = 0; i < count; i += 1) {
+        const angle = Math.PI + (Math.random() - 0.5) * Math.PI;
+        const speed = 18 + Math.random() * 34;
+        this.player.particles.push({
+          x: x + (Math.random() - 0.5) * 10,
+          y: y + (Math.random() - 0.5) * 4,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed * 0.4 - 12,
+          life: 0,
+          duration: 0.34 + Math.random() * 0.16,
+          size: 2 + Math.random() * 2.2,
+          color: "rgba(235, 198, 138, 0.85)",
+          isGlyph: false,
+        });
+      }
+    }
+
+    /** Updates player movement physics (acceleration, friction, gravity, boundaries, animation). */
+    updatePlayer(dt) {
+      const p = this.player;
+      p.animTime += dt;
+      if (p.landSquash > 0) {
+        p.landSquash = Math.max(0, p.landSquash - dt * 1.8);
+      } else if (p.landSquash < 0) {
+        p.landSquash = Math.min(0, p.landSquash + dt * 1.4);
+      }
+
+      // 1. Read WASD + Arrow key directional input
+      let inputX = 0;
+      let inputY = 0;
+      if (this.keysDown.has("a") || this.keysDown.has("arrowleft")) inputX -= 1;
+      if (this.keysDown.has("d") || this.keysDown.has("arrowright")) inputX += 1;
+      if (this.keysDown.has("w") || this.keysDown.has("arrowup")) inputY -= 1;
+      if (this.keysDown.has("s") || this.keysDown.has("arrowdown")) inputY += 1;
+
+      const inputMag = Math.hypot(inputX, inputY);
+      if (inputMag > 0) {
+        inputX /= inputMag;
+        inputY /= inputMag;
+        p.facingX = inputX;
+        p.facingY = inputY;
+        if (Math.abs(inputX) > 0.05) {
+          p.facingDir = inputX > 0 ? 1 : -1;
+        }
+      }
+
+      // 2. Acceleration, friction, and max-speed clamping
+      const grounded = p.z <= p.groundZ + 0.5;
+      const accel = grounded ? 1950 : 1150;
+      const friction = grounded ? 10.5 : 2.6;
+      const maxSpeed = 245;
+
+      p.vx += inputX * accel * dt;
+      p.vy += inputY * accel * dt;
+
+      const damping = Math.exp(-friction * dt);
+      if (inputX === 0) p.vx *= damping;
+      if (inputY === 0) p.vy *= damping;
+
+      const speed = Math.hypot(p.vx, p.vy);
+      if (speed > maxSpeed) {
+        const scale = maxSpeed / speed;
+        p.vx *= scale;
+        p.vy *= scale;
+      } else if (inputMag === 0 && speed < 5) {
+        p.vx = 0;
+        p.vy = 0;
+      }
+
+      // 3. Integrate horizontal position & resolve court/screen boundaries + obstacles
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      this.resolvePlayerCollisions();
+
+      // 4. Platform elevation & vertical gravity
+      const prevGroundZ = p.groundZ;
+      p.groundZ = this.getGroundElevation(p.x, p.y);
+      if (p.groundZ > prevGroundZ && p.z >= prevGroundZ - 0.5 && p.groundZ - p.z <= 12) {
+        // Smoothly step up low sandstone risers when walking onto platforms
+        p.z = p.groundZ;
+      }
+
+      const GRAVITY = 1080;
+      if (p.z > p.groundZ || p.vz > 0) {
+        p.vz -= GRAVITY * dt;
+        p.z += p.vz * dt;
+        if (p.z <= p.groundZ) {
+          if (p.vz < -140) {
+            p.landSquash = 0.28;
+            this.spawnSandPuff(p.x, p.y - p.groundZ, 5);
+          }
+          p.z = p.groundZ;
+          p.vz = 0;
+        }
+      } else {
+        p.z = p.groundZ;
+      }
+
+      // 5. Animation state machine (interaction > walking > idle)
+      if (p.interactTimer > 0) {
+        p.interactTimer = Math.max(0, p.interactTimer - dt);
+      }
+
+      const currentSpeed = Math.hypot(p.vx, p.vy);
+      if (p.interactTimer > 0) {
+        p.animState = "interaction";
+      } else if (currentSpeed > 14) {
+        p.animState = "walking";
+        p.walkCycle += currentSpeed * dt * 0.068;
+        if (grounded) {
+          p.stepDustTimer += dt;
+          if (p.stepDustTimer >= 0.22) {
+            p.stepDustTimer = 0;
+            this.spawnSandPuff(p.x, p.y - p.groundZ, 2);
+          }
+        }
+      } else {
+        p.animState = "idle";
+        p.stepDustTimer = 0.14;
+      }
+
+      this.nearestInteractable = this.findNearestInteractable();
+    }
+
+    /** Keeps player inside court/screen boundaries and pushes out of solid monuments. */
+    resolvePlayerCollisions() {
+      const p = this.player;
+      const minX = COURT_BOUNDS.left + p.radius + 4;
+      const maxX = COURT_BOUNDS.right - p.radius - 4;
+      const minY = COURT_BOUNDS.top + 14;
+      const maxY = COURT_BOUNDS.bottom - p.radius;
+
+      if (p.x < minX) {
+        p.x = minX;
+        if (p.vx < 0) p.vx = 0;
+      } else if (p.x > maxX) {
+        p.x = maxX;
+        if (p.vx > 0) p.vx = 0;
+      }
+
+      if (p.y < minY) {
+        p.y = minY;
+        if (p.vy < 0) p.vy = 0;
+      } else if (p.y > maxY) {
+        p.y = maxY;
+        if (p.vy > 0) p.vy = 0;
+      }
+
+      // Solid bases for obelisks & platform stele (circle vs AABB)
+      const boxes = [
+        ...this.obelisks.map((ob) => ({
+          cx: ob.x,
+          cy: ob.y - 2,
+          hw: ob.baseW / 2 + 4,
+          hh: 13,
+        })),
+        ...this.platformStele.map((st) => ({
+          cx: st.x,
+          cy: st.y + st.h * 0.3,
+          hw: st.w / 2 + 2,
+          hh: 12,
+        })),
+      ];
+
+      for (const box of boxes) {
+        const closestX = clamp(p.x, box.cx - box.hw, box.cx + box.hw);
+        const closestY = clamp(p.y, box.cy - box.hh, box.cy + box.hh);
+        const dx = p.x - closestX;
+        const dy = p.y - closestY;
+        const distSq = dx * dx + dy * dy;
+
+        if (distSq < p.radius * p.radius) {
+          const dist = Math.sqrt(distSq);
+          if (dist > 0.001) {
+            const push = p.radius - dist;
+            p.x += (dx / dist) * push;
+            p.y += (dy / dist) * push;
+          } else {
+            p.y = box.cy + box.hh + p.radius;
+          }
+        }
+      }
+
+      // Solid corner braziers (circle vs circle)
+      for (const b of this.braziers) {
+        const dx = p.x - b.x;
+        const dy = p.y - b.y;
+        const minDist = p.radius + 15;
+        const dist = Math.hypot(dx, dy);
+        if (dist < minDist && dist > 0.001) {
+          const push = minDist - dist;
+          p.x += (dx / dist) * push;
+          p.y += (dy / dist) * push;
+        }
+      }
+    }
+
+    updatePlayerParticles(dt) {
+      const next = [];
+      for (const pt of this.player.particles) {
+        pt.life += dt;
+        if (pt.life < pt.duration) {
+          pt.x += pt.vx * dt;
+          pt.y += pt.vy * dt;
+          pt.vx *= Math.exp(-3.5 * dt);
+          pt.vy *= Math.exp(-3.5 * dt);
+          next.push(pt);
+        }
+      }
+      this.player.particles = next;
+    }
+
+    updateInteractPulses(dt) {
+      const next = [];
+      for (const pulse of this.interactPulses) {
+        pulse.life += dt;
+        if (pulse.life < pulse.duration) {
+          next.push(pulse);
+        }
+      }
+      this.interactPulses = next;
     }
 
     /** Returns glyph lighting palette tuned to the active game state. */
@@ -1117,12 +1535,12 @@
       // Layer 6: Central sunken aperture dais & counter-rotating seal rings
       this.drawCentralApertureDais(ctx, palette);
 
-      // Layer 7: Platform monolith stele & towering ancient sandstone obelisks (depth sorted)
-      this.drawPlatformStele(ctx, palette);
-      this.drawObelisks(ctx, palette);
+      // Layer 7: Depth-sorted monuments, braziers, player character, and interaction pulses
+      this.drawDepthSortedEntities(ctx, palette);
+      this.drawInteractPulses(ctx, palette);
+      this.drawInteractPrompt(ctx, palette);
 
-      // Layer 8: Corner braziers & volumetric atmospheric lighting
-      this.drawBraziers(ctx);
+      // Layer 8: Volumetric atmospheric lighting & drifting sand motes
       this.drawAtmosphericLighting(ctx, palette);
 
       if (this.stateFlash > 0) {
@@ -1378,198 +1796,454 @@
       ctx.restore();
     }
 
-    /** Renders carved stone stele standing atop the East and West platforms. */
-    drawPlatformStele(ctx, palette) {
-      for (const m of this.platformStele) {
-        const left = m.x - m.w / 2;
-        const top = m.y - m.h / 2;
+    /** Depth-sorts obelisks, stele, braziers, and the player by foot Y coordinate. */
+    drawDepthSortedEntities(ctx, palette) {
+      const drawables = [
+        ...this.platformStele.map((st) => ({
+          sortY: st.y + st.h * 0.35,
+          draw: () => this.drawSinglePlatformStele(ctx, st, palette),
+        })),
+        ...this.obelisks.map((ob) => ({
+          sortY: ob.y,
+          draw: () => this.drawSingleObelisk(ctx, ob, palette),
+        })),
+        ...this.braziers.map((b) => ({
+          sortY: b.y,
+          draw: () => this.drawSingleBrazier(ctx, b),
+        })),
+        {
+          sortY: this.player.y,
+          draw: () => this.drawPlayer(ctx, palette),
+        },
+      ];
 
-        ctx.save();
-
-        // Angled shadow cast across the elevated platform
-        ctx.fillStyle = "rgba(22, 12, 5, 0.42)";
-        ctx.beginPath();
-        ctx.moveTo(left + m.w, top + 10);
-        ctx.lineTo(left + m.w + 22, top + 28);
-        ctx.lineTo(left + m.w + 22, top + m.h + 10);
-        ctx.lineTo(left + 12, top + m.h + 10);
-        ctx.lineTo(left, top + m.h);
-        ctx.closePath();
-        ctx.fill();
-
-        // Stele plinth
-        ctx.fillStyle = "#6e4b28";
-        ctx.strokeStyle = "#311e0e";
-        ctx.lineWidth = 2;
-        drawRoundedRect(ctx, left - 5, top + m.h - 14, m.w + 10, 18, 4);
-        ctx.fill();
-        ctx.stroke();
-
-        // Stele sandstone body
-        const bodyGrad = ctx.createLinearGradient(left, top, left + m.w, top + m.h);
-        bodyGrad.addColorStop(0, "#ddb277");
-        bodyGrad.addColorStop(0.55, "#b38249");
-        bodyGrad.addColorStop(1, "#7c542b");
-        ctx.fillStyle = bodyGrad;
-        drawRoundedRect(ctx, left, top, m.w, m.h - 4, 5);
-        ctx.fill();
-        ctx.stroke();
-
-        const pulse = 0.68 + 0.32 * Math.sin(this.ambientClock * 2.4 + m.phase);
-        this.drawCarvedGlyphSymbol(ctx, m.x, m.y - 4, 12, m.glyphType, palette, pulse);
-
-        ctx.restore();
+      drawables.sort((a, b) => a.sortY - b.sortY);
+      for (const item of drawables) {
+        item.draw();
       }
     }
 
-    /** Renders the four towering tapered ancient sandstone obelisks with carved glyph columns. */
-    drawObelisks(ctx, palette) {
-      // Depth sort top-to-bottom so southern obelisks overlap naturally
-      const sorted = [...this.obelisks].sort((a, b) => a.y - b.y);
+    /** Renders a single carved stone stele atop the East/West platforms. */
+    drawSinglePlatformStele(ctx, m, palette) {
+      const left = m.x - m.w / 2;
+      const top = m.y - m.h / 2;
 
-      for (const ob of sorted) {
-        const baseY = ob.y;
-        const topY = baseY - ob.height;
-        const apexY = topY - 22;
-        const halfB = ob.baseW / 2;
-        const halfT = ob.topW / 2;
+      ctx.save();
 
-        ctx.save();
+      // Angled shadow cast across the elevated platform
+      ctx.fillStyle = "rgba(22, 12, 5, 0.42)";
+      ctx.beginPath();
+      ctx.moveTo(left + m.w, top + 10);
+      ctx.lineTo(left + m.w + 22, top + 28);
+      ctx.lineTo(left + m.w + 22, top + m.h + 10);
+      ctx.lineTo(left + 12, top + m.h + 10);
+      ctx.lineTo(left, top + m.h);
+      ctx.closePath();
+      ctx.fill();
 
-        // Long diagonal desert sunlight cast shadow
-        ctx.fillStyle = "rgba(22, 12, 5, 0.38)";
-        ctx.beginPath();
-        ctx.moveTo(ob.x - halfB + 6, baseY + 4);
-        ctx.lineTo(ob.x + halfB + 6, baseY + 4);
-        ctx.lineTo(ob.x + halfB + 92, baseY + 44);
-        ctx.lineTo(ob.x + halfB + 74, baseY + 54);
-        ctx.closePath();
-        ctx.fill();
+      // Stele plinth
+      ctx.fillStyle = "#6e4b28";
+      ctx.strokeStyle = "#311e0e";
+      ctx.lineWidth = 2;
+      drawRoundedRect(ctx, left - 5, top + m.h - 14, m.w + 10, 18, 4);
+      ctx.fill();
+      ctx.stroke();
 
-        // Stepped sandstone pedestal plinth
-        ctx.fillStyle = "#775029";
-        ctx.strokeStyle = "#2d1a0b";
-        ctx.lineWidth = 2;
-        drawRoundedRect(ctx, ob.x - halfB - 10, baseY - 12, ob.baseW + 20, 22, 4);
-        ctx.fill();
-        ctx.stroke();
+      // Stele sandstone body
+      const bodyGrad = ctx.createLinearGradient(left, top, left + m.w, top + m.h);
+      bodyGrad.addColorStop(0, "#ddb277");
+      bodyGrad.addColorStop(0.55, "#b38249");
+      bodyGrad.addColorStop(1, "#7c542b");
+      ctx.fillStyle = bodyGrad;
+      drawRoundedRect(ctx, left, top, m.w, m.h - 4, 5);
+      ctx.fill();
+      ctx.stroke();
 
-        // Obelisk left sunlit bevel face
-        const litGrad = ctx.createLinearGradient(ob.x - halfB, topY, ob.x, baseY);
-        litGrad.addColorStop(0, "#ecc58b");
-        litGrad.addColorStop(0.55, "#c9985b");
-        litGrad.addColorStop(1, "#9a6c3a");
-        ctx.fillStyle = litGrad;
-        ctx.beginPath();
-        ctx.moveTo(ob.x - halfB, baseY - 10);
-        ctx.lineTo(ob.x - halfT, topY);
-        ctx.lineTo(ob.x + 2, topY);
-        ctx.lineTo(ob.x + 4, baseY - 10);
-        ctx.closePath();
-        ctx.fill();
+      const pulse = 0.68 + 0.32 * Math.sin(this.ambientClock * 2.4 + m.phase) + m.pulseBoost * 0.65;
+      this.drawCarvedGlyphSymbol(ctx, m.x, m.y - 4, 12, m.glyphType, palette, pulse);
 
-        // Obelisk right shadowed face
-        const shadeGrad = ctx.createLinearGradient(ob.x, topY, ob.x + halfB, baseY);
-        shadeGrad.addColorStop(0, "#a77740");
-        shadeGrad.addColorStop(1, "#694420");
-        ctx.fillStyle = shadeGrad;
-        ctx.beginPath();
-        ctx.moveTo(ob.x + 4, baseY - 10);
-        ctx.lineTo(ob.x + 2, topY);
-        ctx.lineTo(ob.x + halfT, topY);
-        ctx.lineTo(ob.x + halfB, baseY - 10);
-        ctx.closePath();
-        ctx.fill();
-
-        // Outer obelisk stone outline
-        ctx.strokeStyle = "#2d1a0b";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(ob.x - halfB, baseY - 10);
-        ctx.lineTo(ob.x - halfT, topY);
-        ctx.lineTo(ob.x, apexY);
-        ctx.lineTo(ob.x + halfT, topY);
-        ctx.lineTo(ob.x + halfB, baseY - 10);
-        ctx.closePath();
-        ctx.stroke();
-
-        // Pyramidion capstone (gilded sunlit left side, weathered bronze right side)
-        ctx.fillStyle = "#f2ce88";
-        ctx.beginPath();
-        ctx.moveTo(ob.x - halfT, topY);
-        ctx.lineTo(ob.x, apexY);
-        ctx.lineTo(ob.x + 2, topY);
-        ctx.closePath();
-        ctx.fill();
-
-        ctx.fillStyle = "#a77a3f";
-        ctx.beginPath();
-        ctx.moveTo(ob.x + 2, topY);
-        ctx.lineTo(ob.x, apexY);
-        ctx.lineTo(ob.x + halfT, topY);
-        ctx.closePath();
-        ctx.fill();
-
-        ctx.strokeStyle = "#3a2410";
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(ob.x - halfT, topY);
-        ctx.lineTo(ob.x + halfT, topY);
-        ctx.moveTo(ob.x, apexY);
-        ctx.lineTo(ob.x + 4, baseY - 10);
-        ctx.stroke();
-
-        // Carved vertical glyph column down the obelisk shaft
-        ob.glyphs.forEach((glyphType, idx) => {
-          const gy = topY + 28 + idx * 34;
-          const pulse = 0.65 + 0.35 * Math.sin(this.ambientClock * 2.3 + ob.phase + idx * 0.7);
-          this.drawCarvedGlyphSymbol(ctx, ob.x - 5, gy, 8.5, glyphType, palette, pulse);
-        });
-
-        ctx.restore();
-      }
+      ctx.restore();
     }
 
-    /** Renders the four corner stone braziers with flickering firelight pools. */
-    drawBraziers(ctx) {
-      for (const b of this.braziers) {
-        const flicker = 0.85 + 0.15 * Math.sin(this.ambientClock * 8.5 + b.phase);
-        const radius = 104 * flicker;
+    /** Renders a single tapered ancient sandstone obelisk with carved glyph column. */
+    drawSingleObelisk(ctx, ob, palette) {
+      const baseY = ob.y;
+      const topY = baseY - ob.height;
+      const apexY = topY - 22;
+      const halfB = ob.baseW / 2;
+      const halfT = ob.topW / 2;
 
-        ctx.save();
+      ctx.save();
 
-        const light = ctx.createRadialGradient(b.x, b.y, 4, b.x, b.y, radius);
-        light.addColorStop(0, "rgba(255, 188, 82, 0.38)");
-        light.addColorStop(0.48, "rgba(232, 122, 42, 0.16)");
-        light.addColorStop(1, "rgba(232, 122, 42, 0)");
-        ctx.fillStyle = light;
+      // Long diagonal desert sunlight cast shadow
+      ctx.fillStyle = "rgba(22, 12, 5, 0.38)";
+      ctx.beginPath();
+      ctx.moveTo(ob.x - halfB + 6, baseY + 4);
+      ctx.lineTo(ob.x + halfB + 6, baseY + 4);
+      ctx.lineTo(ob.x + halfB + 92, baseY + 44);
+      ctx.lineTo(ob.x + halfB + 74, baseY + 54);
+      ctx.closePath();
+      ctx.fill();
+
+      // Stepped sandstone pedestal plinth
+      ctx.fillStyle = "#775029";
+      ctx.strokeStyle = "#2d1a0b";
+      ctx.lineWidth = 2;
+      drawRoundedRect(ctx, ob.x - halfB - 10, baseY - 12, ob.baseW + 20, 22, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Obelisk left sunlit bevel face
+      const litGrad = ctx.createLinearGradient(ob.x - halfB, topY, ob.x, baseY);
+      litGrad.addColorStop(0, "#ecc58b");
+      litGrad.addColorStop(0.55, "#c9985b");
+      litGrad.addColorStop(1, "#9a6c3a");
+      ctx.fillStyle = litGrad;
+      ctx.beginPath();
+      ctx.moveTo(ob.x - halfB, baseY - 10);
+      ctx.lineTo(ob.x - halfT, topY);
+      ctx.lineTo(ob.x + 2, topY);
+      ctx.lineTo(ob.x + 4, baseY - 10);
+      ctx.closePath();
+      ctx.fill();
+
+      // Obelisk right shadowed face
+      const shadeGrad = ctx.createLinearGradient(ob.x, topY, ob.x + halfB, baseY);
+      shadeGrad.addColorStop(0, "#a77740");
+      shadeGrad.addColorStop(1, "#694420");
+      ctx.fillStyle = shadeGrad;
+      ctx.beginPath();
+      ctx.moveTo(ob.x + 4, baseY - 10);
+      ctx.lineTo(ob.x + 2, topY);
+      ctx.lineTo(ob.x + halfT, topY);
+      ctx.lineTo(ob.x + halfB, baseY - 10);
+      ctx.closePath();
+      ctx.fill();
+
+      // Outer obelisk stone outline
+      ctx.strokeStyle = "#2d1a0b";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(ob.x - halfB, baseY - 10);
+      ctx.lineTo(ob.x - halfT, topY);
+      ctx.lineTo(ob.x, apexY);
+      ctx.lineTo(ob.x + halfT, topY);
+      ctx.lineTo(ob.x + halfB, baseY - 10);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Pyramidion capstone (gilded sunlit left side, weathered bronze right side)
+      ctx.fillStyle = "#f2ce88";
+      ctx.beginPath();
+      ctx.moveTo(ob.x - halfT, topY);
+      ctx.lineTo(ob.x, apexY);
+      ctx.lineTo(ob.x + 2, topY);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "#a77a3f";
+      ctx.beginPath();
+      ctx.moveTo(ob.x + 2, topY);
+      ctx.lineTo(ob.x, apexY);
+      ctx.lineTo(ob.x + halfT, topY);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = "#3a2410";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(ob.x - halfT, topY);
+      ctx.lineTo(ob.x + halfT, topY);
+      ctx.moveTo(ob.x, apexY);
+      ctx.lineTo(ob.x + 4, baseY - 10);
+      ctx.stroke();
+
+      // Carved vertical glyph column down the obelisk shaft
+      ob.glyphs.forEach((glyphType, idx) => {
+        const gy = topY + 28 + idx * 34;
+        const pulse =
+          0.65 + 0.35 * Math.sin(this.ambientClock * 2.3 + ob.phase + idx * 0.7) + ob.pulseBoost * 0.65;
+        this.drawCarvedGlyphSymbol(ctx, ob.x - 5, gy, 8.5, glyphType, palette, pulse);
+      });
+
+      ctx.restore();
+    }
+
+    /** Renders a single corner stone brazier with flickering firelight pool. */
+    drawSingleBrazier(ctx, b) {
+      const flicker = 0.85 + 0.15 * Math.sin(this.ambientClock * 8.5 + b.phase);
+      const radius = 104 * flicker;
+
+      ctx.save();
+
+      const light = ctx.createRadialGradient(b.x, b.y, 4, b.x, b.y, radius);
+      light.addColorStop(0, "rgba(255, 188, 82, 0.38)");
+      light.addColorStop(0.48, "rgba(232, 122, 42, 0.16)");
+      light.addColorStop(1, "rgba(232, 122, 42, 0)");
+      ctx.fillStyle = light;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#593b20";
+      ctx.strokeStyle = "#2b1a0c";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      const sway = Math.sin(this.ambientClock * 11 + b.phase) * 2.5;
+      ctx.fillStyle = "#ff8c2b";
+      ctx.beginPath();
+      ctx.moveTo(b.x - 8, b.y + 2);
+      ctx.quadraticCurveTo(b.x + sway, b.y - 21 * flicker, b.x + 8, b.y + 2);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "#ffe58f";
+      ctx.beginPath();
+      ctx.arc(b.x + sway * 0.3, b.y - 3, 4.5 * flicker, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    /** Renders the controllable Sanctum Adept sprite with idle, walking, and interaction animations. */
+    drawPlayer(ctx, palette) {
+      const p = this.player;
+      const heightAboveGround = Math.max(0, p.z - p.groundZ);
+      const drawY = p.y - p.z;
+
+      ctx.save();
+
+      // Footstep sand puffs & interaction glyph sparks
+      for (const pt of p.particles) {
+        const t = pt.life / pt.duration;
+        ctx.globalAlpha = (1 - t) * (pt.isGlyph ? 0.9 : 0.6);
+        ctx.fillStyle = pt.color;
         ctx.beginPath();
-        ctx.arc(b.x, b.y, radius, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, pt.size * (1 - t * 0.35), 0, Math.PI * 2);
         ctx.fill();
+      }
+      ctx.globalAlpha = 1;
 
-        ctx.fillStyle = "#593b20";
-        ctx.strokeStyle = "#2b1a0c";
-        ctx.lineWidth = 2;
+      // Ground contact shadow shrinking subtly as player jumps
+      const shadowScale = Math.max(0.55, 1 - heightAboveGround / 130);
+      ctx.fillStyle = `rgba(20, 11, 4, ${0.46 * shadowScale})`;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y - p.groundZ + 2, 16 * shadowScale, 7.5 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Compute animation parameters for idle, walking, and interaction
+      const isWalking = p.animState === "walking";
+      const isInteracting = p.animState === "interaction";
+      const interactProgress = isInteracting ? 1 - p.interactTimer / p.interactDuration : 0;
+      const interactLift = isInteracting ? Math.sin(interactProgress * Math.PI) : 0;
+
+      const idleBreath = Math.sin(p.animTime * 2.8) * 1.4;
+      const walkBob = isWalking ? Math.abs(Math.sin(p.walkCycle)) * 3.5 : 0;
+      const bodyOffsetY = (isWalking ? -walkBob : idleBreath) - interactLift * 3;
+      const stride = isWalking ? Math.sin(p.walkCycle) : 0;
+      const lean = clamp(p.vx * 0.0006, -0.14, 0.14) + p.facingDir * interactLift * 0.1;
+
+      ctx.translate(p.x, drawY);
+      const sx = 1 + p.landSquash * 0.65;
+      const sy = 1 - p.landSquash * 0.55;
+      ctx.scale(sx, sy);
+
+      // Flowing desert scarf / cape behind torso
+      const scarfWave = Math.sin(p.animTime * (isWalking ? 9.5 : 3.2)) * (isWalking ? 4 : 2);
+      ctx.fillStyle = "#335861";
+      ctx.strokeStyle = "#19262b";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-p.facingDir * 4, -28 + bodyOffsetY);
+      ctx.quadraticCurveTo(
+        -p.facingDir * 18,
+        -18 + bodyOffsetY + scarfWave * 0.4,
+        -p.facingDir * (16 + Math.abs(stride) * 4),
+        -7 + bodyOffsetY + scarfWave
+      );
+      ctx.lineTo(-p.facingDir * 6, -9 + bodyOffsetY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Boots / stride feet animation
+      const leftFootX = -5 + stride * 6 * p.facingDir;
+      const rightFootX = 5 - stride * 6 * p.facingDir;
+      const leftFootY = -2 - Math.max(0, stride) * 3.5;
+      const rightFootY = -2 - Math.max(0, -stride) * 3.5;
+
+      ctx.fillStyle = "#3a2515";
+      ctx.strokeStyle = "#1c1008";
+      ctx.lineWidth = 1.4;
+      for (const [fx, fy] of [
+        [leftFootX, leftFootY],
+        [rightFootX, rightFootY],
+      ]) {
         ctx.beginPath();
-        ctx.arc(b.x, b.y, 15, 0, Math.PI * 2);
+        ctx.ellipse(fx, fy, 4.5, 3, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-
-        const sway = Math.sin(this.ambientClock * 11 + b.phase) * 2.5;
-        ctx.fillStyle = "#ff8c2b";
-        ctx.beginPath();
-        ctx.moveTo(b.x - 8, b.y + 2);
-        ctx.quadraticCurveTo(b.x + sway, b.y - 21 * flicker, b.x + 8, b.y + 2);
-        ctx.closePath();
-        ctx.fill();
-
-        ctx.fillStyle = "#ffe58f";
-        ctx.beginPath();
-        ctx.arc(b.x + sway * 0.3, b.y - 3, 4.5 * flicker, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.restore();
       }
+
+      // Main torso & layered robe with subtle lean
+      ctx.save();
+      ctx.translate(0, bodyOffsetY);
+      ctx.rotate(lean);
+
+      // Lower sandstone robe skirt
+      const robeGrad = ctx.createLinearGradient(-11, -28, 11, -3);
+      robeGrad.addColorStop(0, "#d6a468");
+      robeGrad.addColorStop(0.55, "#9c6d3b");
+      robeGrad.addColorStop(1, "#5c3b1d");
+      ctx.fillStyle = robeGrad;
+      ctx.strokeStyle = "#2b190b";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-8, -28);
+      ctx.lineTo(8, -28);
+      ctx.lineTo(12 + interactLift * 2, -4);
+      ctx.lineTo(-12 - interactLift * 2, -4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing turquoise glyph sash down center of robe
+      ctx.fillStyle = palette.core;
+      ctx.globalAlpha = 0.72 + interactLift * 0.28;
+      ctx.fillRect(-2, -25, 4, 17);
+      ctx.globalAlpha = 1;
+
+      // Bronze shoulder mantle
+      ctx.fillStyle = "#b8874c";
+      ctx.strokeStyle = "#331e0d";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(0, -28, 11.5, 5.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Trailing/swinging off-hand arm
+      const offArmSwing = isWalking ? -stride * 5 : Math.sin(p.animTime * 2.4) * 1.2;
+      ctx.strokeStyle = "#4d311a";
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-p.facingDir * 9, -26);
+      ctx.lineTo(-p.facingDir * 12, -16 + offArmSwing);
+      ctx.stroke();
+
+      // Channeling arm + Glyph Staff (raised smoothly during interaction)
+      const castReachX = p.facingDir * (11 + interactLift * 7);
+      const castReachY = -17 - interactLift * 14 + (isWalking ? stride * 4 : 0);
+      ctx.strokeStyle = "#5b3b20";
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.moveTo(p.facingDir * 8, -26);
+      ctx.lineTo(castReachX, castReachY);
+      ctx.stroke();
+
+      // Arcane sandstone staff + glowing aperture crystal
+      const staffTipX = castReachX + p.facingDir * 3;
+      const staffTipY = castReachY - 12 - interactLift * 6;
+      ctx.strokeStyle = "#7a522c";
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(castReachX - p.facingDir * 2, castReachY + 11);
+      ctx.lineTo(staffTipX, staffTipY);
+      ctx.stroke();
+
+      ctx.save();
+      ctx.fillStyle = palette.core;
+      ctx.shadowColor = palette.core;
+      ctx.shadowBlur = 8 + interactLift * 14;
+      ctx.beginPath();
+      ctx.arc(staffTipX, staffTipY - 2, 3.6 + interactLift * 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Hooded Head & Visor
+      ctx.fillStyle = "#5c3f26";
+      ctx.strokeStyle = "#26160a";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, -37, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Pointed desert hood peak
+      ctx.beginPath();
+      ctx.moveTo(-8.5, -39);
+      ctx.lineTo(0, -49);
+      ctx.lineTo(8.5, -39);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Dark face shadow + glowing eyes angled toward facing direction
+      const faceShiftX = p.facingX * 2.5;
+      const faceShiftY = p.facingY * 1.2;
+      ctx.fillStyle = "#191009";
+      ctx.beginPath();
+      ctx.ellipse(faceShiftX, -36 + faceShiftY, 5.8, 4.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (p.facingY <= 0.65) {
+        ctx.fillStyle = palette.core;
+        ctx.fillRect(faceShiftX - 3, -37 + faceShiftY, 2, 2);
+        ctx.fillRect(faceShiftX + 1.2, -37 + faceShiftY, 2, 2);
+      }
+
+      ctx.restore();
+      ctx.restore();
+    }
+
+    /** Renders expanding arcane rings triggered during player interaction. */
+    drawInteractPulses(ctx, palette) {
+      if (this.interactPulses.length === 0) {
+        return;
+      }
+      ctx.save();
+      for (const pulse of this.interactPulses) {
+        const t = pulse.life / pulse.duration;
+        const r = pulse.radius + (pulse.maxRadius - pulse.radius) * t;
+        ctx.strokeStyle = pulse.color || palette.core;
+        ctx.globalAlpha = (1 - t) * 0.78;
+        ctx.lineWidth = 2.6 * (1 - t * 0.5);
+        ctx.beginPath();
+        ctx.arc(pulse.x, pulse.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    /** Draws a subtle [E] rune prompt over the nearest monument within interaction range. */
+    drawInteractPrompt(ctx, palette) {
+      if (this.state !== GameState.PLAYING || !this.nearestInteractable) {
+        return;
+      }
+      const target = this.nearestInteractable;
+      const bob = Math.sin(this.ambientClock * 4.2) * 3;
+      const px = target.x;
+      const py = target.promptY + bob;
+
+      ctx.save();
+      ctx.fillStyle = "rgba(24, 15, 9, 0.86)";
+      ctx.strokeStyle = palette.core;
+      ctx.lineWidth = 1.6;
+      drawRoundedRect(ctx, px - 14, py - 12, 28, 22, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#f4dfba";
+      ctx.font = 'bold 12px "Segoe UI", sans-serif';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("E", px, py - 1);
+      ctx.restore();
     }
 
     /** Renders volumetric god-rays, parallax dust motes, warm sunlight glaze, and vignette. */
