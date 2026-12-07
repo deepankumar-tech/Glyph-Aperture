@@ -269,7 +269,7 @@
       this.dustMotes = this.createDustMotes(64);
       this.windRibbons = this.createWindRibbons(6);
 
-      // Phase 3 & 4: Controllable player, collision world, and debug visualization
+      // Phase 3, 4, 7: Player, collision world, light network, and debug view
       this.keysDown = new Set();
       this.player = this.createPlayer();
       this.interactPulses = [];
@@ -278,6 +278,7 @@
       this.activeCollisions = [];
       this.overlappingZones = new Set();
       this.debugColliders = false;
+      this.lightNetwork = this.createLightNetworkState();
 
       // Offscreen cached background & static masonry buffers
       this.bgLayers = this.buildParallaxBackgroundLayers();
@@ -410,12 +411,14 @@
       ];
     }
 
-    /** Creates the two large interactive sandstone obelisks with dial + iris aperture state. */
+    /** Creates Node 1 (Receiver) and Node 2 (Redirector) interactive obelisks with independent rotation & focus. */
     createInteractiveObelisks() {
       return [
         {
           id: "WEST-OBELISK",
-          name: "West Solar Obelisk",
+          nodeIndex: 1,
+          role: "RECEIVER",
+          name: "Node 1 · West Solar Obelisk",
           x: 194,
           y: 454,
           baseW: 66,
@@ -426,11 +429,16 @@
           rotation: 0,
           displayRotation: 0,
           targetRotation: 90,
+          focus: 0.25,
+          displayFocus: 0.25,
+          focusPercent: 25,
+          requiredFocus: 0.75,
           apertureOpen: 0.25,
           displayOpen: 0.25,
           openingPercent: 25,
           irisRotation: 0,
           displayIrisRotation: 0,
+          receivingLight: true,
           state: "TUNING",
           activated: false,
           phase: 1.5,
@@ -438,7 +446,9 @@
         },
         {
           id: "EAST-OBELISK",
-          name: "East Lunar Obelisk",
+          nodeIndex: 2,
+          role: "REDIRECTOR",
+          name: "Node 2 · East Lunar Obelisk",
           x: 1086,
           y: 454,
           baseW: 66,
@@ -449,17 +459,34 @@
           rotation: 0,
           displayRotation: 0,
           targetRotation: 270,
+          focus: 0.25,
+          displayFocus: 0.25,
+          focusPercent: 25,
+          requiredFocus: 0.75,
           apertureOpen: 0.25,
           displayOpen: 0.25,
           openingPercent: 25,
           irisRotation: 0,
           displayIrisRotation: 0,
-          state: "TUNING",
+          receivingLight: false,
+          state: "DORMANT",
           activated: false,
           phase: 3.4,
           pulseBoost: 0,
         },
       ];
+    }
+
+    /** Creates the Two-Node Sunlight Network state linking Sun -> Node 1 -> Node 2 -> Central Screen. */
+    createLightNetworkState() {
+      return {
+        sunOrigin: { x: 108, y: 78 },
+        node1Aligned: false,
+        node2Aligned: false,
+        relayActive: false,
+        projectionActive: false,
+        chargeProgress: 0,
+      };
     }
 
     /** Creates the controllable Sanctum Adept player state. */
@@ -1455,6 +1482,7 @@
         ob.pulseBoost = 0;
       }
       this.interactiveObelisks = this.createInteractiveObelisks();
+      this.lightNetwork = this.createLightNetworkState();
       this.colliders = this.buildCollisionWorld();
       this.setState(targetState);
     }
@@ -1566,16 +1594,20 @@
           iob.displayRotation = (iob.displayRotation + diff * (1 - Math.exp(-10 * dt)) + 360) % 360;
         }
 
-        // Smooth iris shutter blade opening & rotation interpolation
+        // Smooth iris shutter blade opening, focus & rotation interpolation
         const irisLerp = 1 - Math.exp(-12 * dt);
         iob.displayOpen += (iob.apertureOpen - iob.displayOpen) * irisLerp;
         if (Math.abs(iob.apertureOpen - iob.displayOpen) < 0.001) {
           iob.displayOpen = iob.apertureOpen;
         }
+        iob.displayFocus = iob.displayOpen;
         iob.displayIrisRotation += (iob.irisRotation - iob.displayIrisRotation) * irisLerp;
         iob.openingPercent = this.calculateOpeningPercentage(iob);
+        iob.focusPercent = iob.openingPercent;
         this.refreshObeliskStatus(iob);
       }
+
+      this.updateLightNetwork(dt);
 
       if (this.state === GameState.PLAYING) {
         this.updateContextualBanner();
@@ -1584,7 +1616,7 @@
       this.updatePlayerParticles(dt);
       this.updateInteractPulses(dt);
 
-      const bothActive = this.interactiveObelisks.every((iob) => iob.activated);
+      const bothActive = this.lightNetwork.projectionActive;
       const ringMultiplier =
         this.state === GameState.VICTORY
           ? 2.2
@@ -1667,25 +1699,56 @@
       return Math.round(clamp(iob.displayOpen, 0, 1) * 100);
     }
 
-    /** Recomputes an obelisk's activation status and state from its dial and iris opening. */
+    /** Updates the Two-Node Light Network: Sun -> Node 1 -> Node 2 -> Central Projection Screen. */
+    updateLightNetwork(dt) {
+      const [node1, node2] = this.interactiveObelisks;
+      if (!node1 || !node2) {
+        return;
+      }
+
+      node1.receivingLight = true;
+      const node1Aligned = node1.rotation === node1.targetRotation && node1.focus >= node1.requiredFocus;
+      node2.receivingLight = node1Aligned;
+      const node2Aligned = node1Aligned && node2.rotation === node2.targetRotation && node2.focus >= node2.requiredFocus;
+
+      this.lightNetwork.node1Aligned = node1Aligned;
+      this.lightNetwork.node2Aligned = node2Aligned;
+      this.lightNetwork.relayActive = node1Aligned;
+      this.lightNetwork.projectionActive = node1Aligned && node2Aligned;
+
+      if (this.lightNetwork.projectionActive) {
+        this.lightNetwork.chargeProgress = Math.min(1, this.lightNetwork.chargeProgress + dt * 1.4);
+      } else {
+        this.lightNetwork.chargeProgress = Math.max(0, this.lightNetwork.chargeProgress - dt * 1.8);
+      }
+
+      this.refreshObeliskStatus(node1);
+      this.refreshObeliskStatus(node2);
+    }
+
+    /** Recomputes an obelisk's activation status and state from dial, focus, and incoming light. */
     refreshObeliskStatus(iob) {
       const dialAligned = iob.rotation === iob.targetRotation;
-      const irisOpenEnough = iob.apertureOpen >= 0.75;
-      iob.activated = dialAligned && irisOpenEnough;
+      const focused = iob.focus >= iob.requiredFocus;
+      iob.activated = Boolean(iob.receivingLight) && dialAligned && focused;
+
       if (iob.activated) {
         iob.state = "ACTIVE";
+      } else if (dialAligned && focused && !iob.receivingLight) {
+        iob.state = "WAITING";
       } else if (dialAligned) {
         iob.state = "ALIGNED";
-      } else if (iob.rotation === 0 && iob.apertureOpen <= 0.02) {
+      } else if (iob.rotation === 0 && iob.focus <= 0.02) {
         iob.state = "DORMANT";
       } else {
         iob.state = "TUNING";
       }
     }
 
-    /** Rotates the iris shutter blades and adjusts aperture openness via Q (close) and E (open). */
+    /** Rotates the iris shutter blades and adjusts independent focus via Q (close) and E (open). */
     adjustObeliskIris(iob, openDelta, rotDeltaDeg) {
       iob.apertureOpen = clamp(iob.apertureOpen + openDelta, 0, 1);
+      iob.focus = iob.apertureOpen;
       iob.irisRotation += rotDeltaDeg;
       iob.pulseBoost = Math.max(iob.pulseBoost, 0.35);
       this.refreshObeliskStatus(iob);
@@ -1755,32 +1818,40 @@
       this.updateContextualBanner();
     }
 
-    /** Updates the top contextual instruction banner based on player proximity and obelisk states. */
+    /** Updates the top contextual instruction banner based on Two-Node Light Network status. */
     updateContextualBanner() {
       const iob = this.getInteractiveObeliskInRange();
-      const activeCount = this.interactiveObelisks.filter((item) => item.activated).length;
-      const avgOpen = Math.round(
-        this.interactiveObelisks.reduce((sum, item) => sum + item.openingPercent, 0) /
-          this.interactiveObelisks.length
-      );
+      const { node1Aligned, node2Aligned, projectionActive } = this.lightNetwork;
+      const alignedCount = (node1Aligned ? 1 : 0) + (node2Aligned ? 1 : 0);
 
       if (iob) {
         this.ui.contextBanner.classList.add("in-range");
-        this.ui.contextBadge.textContent = `${iob.state} · ${iob.openingPercent}%`;
+        this.ui.contextBadge.textContent = `NODE ${iob.nodeIndex} · ${iob.state}`;
         this.ui.contextBadge.classList.toggle("active", iob.activated);
+
+        const extraHint =
+          iob.nodeIndex === 2 && !iob.receivingLight
+            ? " (Needs Node 1 relay at 90°)"
+            : "";
         this.ui.contextText.innerHTML =
-          `<strong>${iob.name}</strong> · Dial: ${iob.rotation}°/${iob.targetRotation}° · ` +
-          `Iris: <strong>${iob.openingPercent}%</strong> · <kbd>SPACE</kbd> Rotate Dial · <kbd>Q</kbd>/<kbd>E</kbd> Close/Open Iris`;
+          `<strong>${iob.name}</strong> · Rot: ${iob.rotation}°/${iob.targetRotation}° · ` +
+          `Focus: <strong>${iob.focusPercent}%</strong> (≥75%)${extraHint} · ` +
+          `<kbd>SPACE</kbd> Rotate · <kbd>Q</kbd>/<kbd>E</kbd> Focus`;
       } else {
         this.ui.contextBanner.classList.remove("in-range");
-        this.ui.contextBadge.textContent = `${activeCount}/2 ACTIVE · ${avgOpen}%`;
-        this.ui.contextBadge.classList.toggle("active", activeCount === 2);
-        if (activeCount === 2) {
+        this.ui.contextBadge.textContent = projectionActive
+          ? "PROJECTION LOCKED"
+          : `${alignedCount}/2 NODES LOCKED`;
+        this.ui.contextBadge.classList.toggle("active", projectionActive);
+        if (projectionActive) {
           this.ui.contextText.innerHTML =
-            "Both obelisks <strong>ACTIVE</strong> — Aperture iris blades harmonized at full resonance.";
+            "Two-Node Light Network <strong>LOCKED</strong> — Sunlight relayed through Node 1 & Node 2 into the Central Projection Screen.";
+        } else if (node1Aligned) {
+          this.ui.contextText.innerHTML =
+            "<strong>Node 1</strong> relaying sunlight to <strong>Node 2</strong> — align Node 2 to 270° (<kbd>SPACE</kbd>) & Focus ≥75% (<kbd>E</kbd>) toward the Central Screen.";
         } else {
           this.ui.contextText.innerHTML =
-            "Approach <strong>West</strong> or <strong>East</strong> Obelisk: <kbd>SPACE</kbd> rotates dial, <kbd>Q</kbd>/<kbd>E</kbd> closes & opens iris blades.";
+            "Align <strong>Node 1 (West)</strong> to 90° & Focus ≥75% to relay sunlight to <strong>Node 2 (East)</strong>.";
         }
       }
     }
@@ -2143,8 +2214,9 @@
       // Layer 6: Central sunken aperture dais & counter-rotating seal rings
       this.drawCentralApertureDais(ctx, palette);
 
-      // Layer 7: Depth-sorted monuments, braziers, player character, and interaction pulses
+      // Layer 7: Depth-sorted monuments, braziers, player character, and sunlight beam network
       this.drawDepthSortedEntities(ctx, palette);
+      this.drawSunlightBeamNetwork(ctx);
       this.drawInteractPulses(ctx, palette);
       this.drawInteractPrompt(ctx, palette);
 
@@ -2402,22 +2474,47 @@
         ctx.restore();
       }
 
-      // Central solar-glyph aperture core glow
+      // Central solar-glyph aperture core glow + Phase 7 Central Projection Screen
+      const proj = this.lightNetwork.chargeProgress;
       const corePulse = 0.78 + 0.22 * Math.sin(this.ambientClock * 2.8);
-      const coreGlow = ctx.createRadialGradient(0, 0, 2, 0, 0, 42);
-      coreGlow.addColorStop(0, palette.core);
-      coreGlow.addColorStop(0.35, palette.glow);
+      const coreRadius = 42 + proj * 52;
+      const coreGlow = ctx.createRadialGradient(0, 0, 2, 0, 0, coreRadius);
+      coreGlow.addColorStop(0, proj > 0.2 ? "#b6fff0" : palette.core);
+      coreGlow.addColorStop(0.38, proj > 0.2 ? "rgba(73, 227, 198, 0.72)" : palette.glow);
       coreGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
 
-      ctx.globalAlpha = palette.intensity * corePulse;
+      ctx.globalAlpha = clamp(palette.intensity * corePulse + proj * 0.45, 0, 1);
       ctx.fillStyle = coreGlow;
       ctx.beginPath();
-      ctx.arc(0, 0, 42, 0, Math.PI * 2);
+      ctx.arc(0, 0, coreRadius, 0, Math.PI * 2);
       ctx.fill();
+
+      // Holographic Central Projection Screen mandala when both nodes align
+      if (proj > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = proj * 0.9;
+        ctx.strokeStyle = "#8fffe9";
+        ctx.lineWidth = 1.8;
+        ctx.rotate(-this.ambientClock * 0.45);
+        ctx.beginPath();
+        ctx.arc(0, 0, 62 * proj, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Projected 6-pointed solar-glyph star on the central screen
+        ctx.beginPath();
+        for (let i = 0; i < 6; i += 1) {
+          const a = (i * Math.PI) / 3;
+          const b = a + (Math.PI * 2) / 3;
+          ctx.moveTo(Math.cos(a) * 56 * proj, Math.sin(a) * 56 * proj);
+          ctx.lineTo(Math.cos(b) * 56 * proj, Math.sin(b) * 56 * proj);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
 
       // Octagonal engraved core glyph
       ctx.globalAlpha = 0.88;
-      ctx.strokeStyle = palette.core;
+      ctx.strokeStyle = proj > 0.5 ? "#9efff0" : palette.core;
       ctx.lineWidth = 2;
       ctx.beginPath();
       for (let i = 0; i < 8; i += 1) {
@@ -3038,6 +3135,111 @@
       ctx.restore();
     }
 
+    /** Renders the Two-Node Sunlight Beam Network: Sun -> Node 1 -> Node 2 -> Central Screen. */
+    drawSunlightBeamNetwork(ctx) {
+      const [node1, node2] = this.interactiveObelisks;
+      if (!node1 || !node2) {
+        return;
+      }
+
+      const n1x = node1.x - 2;
+      const n1y = node1.y - node1.height + 80;
+      const n2x = node2.x - 2;
+      const n2y = node2.y - node2.height + 80;
+
+      // 1. Incoming desert sunlight beam from upper-left sky into Node 1
+      const sunX = this.lightNetwork.sunOrigin.x - this.parallax.x * 6;
+      const sunY = this.lightNetwork.sunOrigin.y - this.parallax.y * 3;
+      this.drawLightBeam(ctx, sunX, sunY, n1x, n1y, {
+        color: "#ffd980",
+        coreColor: "#fff8dc",
+        width: 14,
+        alpha: 0.42,
+        focused: true,
+        particleSpeed: 0.45,
+      });
+
+      // 2. Node 1 outgoing beam (aimed along Node 1's displayRotation; locks onto Node 2 at 90°)
+      const n1Focused = node1.displayFocus >= node1.requiredFocus;
+      const n1LockedToNode2 = node1.rotation === node1.targetRotation && Math.abs(node1.displayRotation - 90) < 4;
+      const n1Rad = ((node1.displayRotation - 90) * Math.PI) / 180;
+      const n1EndX = n1LockedToNode2 ? n2x : n1x + Math.cos(n1Rad) * 235;
+      const n1EndY = n1LockedToNode2 ? n2y : n1y + Math.sin(n1Rad) * 235;
+
+      if (node1.displayFocus > 0.04) {
+        this.drawLightBeam(ctx, n1x, n1y, n1EndX, n1EndY, {
+          color: n1Focused && n1LockedToNode2 ? "#6fffe3" : "#ffd270",
+          coreColor: "#ffffff",
+          width: 4 + (1 - node1.displayFocus) * 14,
+          alpha: 0.2 + node1.displayFocus * 0.62,
+          focused: n1Focused,
+          particleSpeed: n1Focused ? 0.75 : 0.35,
+        });
+      }
+
+      // 3. Node 2 redirected beam (active only while Node 1 relays sunlight to Node 2)
+      if (this.lightNetwork.relayActive && node2.displayFocus > 0.04) {
+        const n2Focused = node2.displayFocus >= node2.requiredFocus;
+        const n2LockedToScreen =
+          node2.rotation === node2.targetRotation && Math.abs(node2.displayRotation - 270) < 4;
+        const n2Rad = ((node2.displayRotation - 90) * Math.PI) / 180;
+        const n2EndX = n2LockedToScreen ? COURT_BOUNDS.centerX : n2x + Math.cos(n2Rad) * 235;
+        const n2EndY = n2LockedToScreen ? COURT_BOUNDS.centerY : n2y + Math.sin(n2Rad) * 235;
+
+        this.drawLightBeam(ctx, n2x, n2y, n2EndX, n2EndY, {
+          color: n2Focused && n2LockedToScreen ? "#49e3c6" : "#f5cb6e",
+          coreColor: "#ffffff",
+          width: 4.5 + (1 - node2.displayFocus) * 14,
+          alpha: 0.25 + node2.displayFocus * 0.68,
+          focused: n2Focused,
+          particleSpeed: n2Focused ? 0.9 : 0.4,
+        });
+      }
+    }
+
+    /** Shared helper to draw a glowing sunlight beam with core and traveling light motes. */
+    drawLightBeam(ctx, x1, y1, x2, y2, opts) {
+      ctx.save();
+      ctx.lineCap = "round";
+
+      // Outer atmospheric beam glow
+      ctx.strokeStyle = opts.color;
+      ctx.globalAlpha = opts.alpha * 0.42;
+      ctx.lineWidth = opts.width * 2.2;
+      ctx.shadowColor = opts.color;
+      ctx.shadowBlur = opts.focused ? 16 : 8;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      // Inner focused beam core
+      ctx.strokeStyle = opts.focused ? opts.coreColor : opts.color;
+      ctx.globalAlpha = opts.alpha;
+      ctx.lineWidth = Math.max(2, opts.width * 0.48);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      // Traveling solar energy motes along the beam
+      if (opts.alpha > 0.22) {
+        const moteCount = 4;
+        for (let i = 0; i < moteCount; i += 1) {
+          const t = ((this.ambientClock * opts.particleSpeed + i / moteCount) % 1);
+          const mx = x1 + (x2 - x1) * t;
+          const my = y1 + (y2 - y1) * t;
+          ctx.fillStyle = opts.coreColor;
+          ctx.globalAlpha = opts.alpha * 0.9;
+          ctx.beginPath();
+          ctx.arc(mx, my, opts.focused ? 3.2 : 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      ctx.restore();
+    }
+
     /** Renders expanding arcane rings triggered during player interaction. */
     drawInteractPulses(ctx, palette) {
       if (this.interactPulses.length === 0) {
@@ -3088,14 +3290,14 @@
         ctx.fillStyle = accent;
         ctx.font = 'bold 10.5px "Segoe UI", sans-serif';
         ctx.fillText(
-          `${activeOb.state} · DIAL ${activeOb.rotation}°/${activeOb.targetRotation}° · IRIS ${activeOb.openingPercent}%`,
+          `NODE ${activeOb.nodeIndex} · ${activeOb.state} · ROT ${activeOb.rotation}°/${activeOb.targetRotation}° · FOCUS ${activeOb.focusPercent}%`,
           px,
           py - 14
         );
 
         ctx.fillStyle = "#f4dfba";
         ctx.font = 'bold 11px "Segoe UI", sans-serif';
-        ctx.fillText("[Q] Close Iris · [E] Open Iris · [SPACE] Dial", px, py + 7);
+        ctx.fillText("[Q]/[E] Focus (≥75%) · [SPACE] Rotate Dial", px, py + 7);
         ctx.restore();
         return;
       }
